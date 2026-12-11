@@ -27,6 +27,7 @@ jobs:
           echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
           echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+          echo "GRADLE_USER_HOME=$RUNNER_TEMP/gradle" >> "$GITHUB_ENV"
           echo "$ANDROID_HOME/cmdline-tools/cmdline-tools/bin" >> "$GITHUB_PATH"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
 
@@ -102,14 +103,27 @@ jobs:
           echo "Installed Godot export templates:"
           ls -lh "$TEMPLATE_DEST"
 
+      - name: Cache Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/gradle
+          key: godot-android-gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle', '**/*.gradle.kts', '**/gradle-wrapper.properties', 'export_presets.cfg') }}
+          restore-keys: |
+            godot-android-gradle-${{ runner.os }}-
+
       - name: Verify project imports and scripts
         run: |
           godot --headless --editor --path . --quit
 
+      - name: Install Godot Android build template
+        run: |
+          set -eux
+          godot --headless --verbose --path . --install-android-build-template
+
       - name: Export debug APK
         run: |
+          set -eux
           mkdir -p build/android
-          godot --headless --path . --install-android-build-template
           export GODOT_ANDROID_KEYSTORE_DEBUG_PATH="$HOME/debug.keystore"
           export GODOT_ANDROID_KEYSTORE_DEBUG_USER="androiddebugkey"
           export GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD="android"
