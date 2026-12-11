@@ -63,8 +63,10 @@ jobs:
             "https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz" \
             --output "$TEMPLATE_ARCHIVE"
           unzip -q "$TEMPLATE_ARCHIVE" -d "$TEMPLATE_EXTRACT"
-          find "$TEMPLATE_EXTRACT" -type f \\( -name 'android_debug.apk' -o -name 'android_release.apk' -o -name 'android_source.zip' -o -name 'version.txt' \\) \\
-            -exec cp {} "$TEMPLATE_DEST/" \\;
+          find "$TEMPLATE_EXTRACT" -type f -name 'android_debug.apk' -exec cp {} "$TEMPLATE_DEST/" \\
+          find "$TEMPLATE_EXTRACT" -type f -name 'android_release.apk' -exec cp {} "$TEMPLATE_DEST/" \\
+          find "$TEMPLATE_EXTRACT" -type f -name 'android_source.zip' -exec cp {} "$TEMPLATE_DEST/" \\
+          find "$TEMPLATE_EXTRACT" -type f -name 'version.txt' -exec cp {} "$TEMPLATE_DEST/" \\
           test -s "$TEMPLATE_DEST/android_debug.apk"
           test -s "$TEMPLATE_DEST/android_release.apk"
           test -s "$TEMPLATE_DEST/version.txt"
