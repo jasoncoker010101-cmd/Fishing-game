@@ -12,6 +12,7 @@ const FISH = [
 
 var fishing_state := "idle"
 var coins := 0
+var total_catches := 0
 var catches: Array[String] = []
 var cast_button: Button
 var status_label: Label
@@ -126,7 +127,11 @@ func _build_interface() -> void:
 
 	collection_label = Label.new()
 	collection_label.text = "Fish caught: 0"
-	collection_label.position = Vector2(24, 665)
+	collection_label.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	collection_label.offset_left = 24
+	collection_label.offset_top = -52
+	collection_label.offset_right = 650
+	collection_label.offset_bottom = -18
 	collection_label.add_theme_font_size_override("font_size", 18)
 	collection_label.add_theme_color_override("font_color", Color("#ffffff"))
 	root.add_child(collection_label)
@@ -168,18 +173,21 @@ func _bite_timeout() -> void:
 	await get_tree().create_timer(3.5).timeout
 	if fishing_state == "bite":
 		fishing_state = "idle"
+		cast_button.disabled = false
 		cast_button.text = "CAST"
 		_set_status("The fish got away! Cast again.")
 
 func _land_fish() -> void:
 	fishing_state = "idle"
 	var fish: Dictionary = _roll_fish()
+	total_catches += 1
 	catches.push_front(fish.name)
 	if catches.size() > 5:
 		catches.pop_back()
 	coins += int(fish.value)
 	coins_label.text = "🪙  %d" % coins
-	collection_label.text = "Fish caught: %d  |  Recent: %s" % [catches.size(), ", ".join(catches)]
+	collection_label.text = "Fish caught: %d  |  Recent: %s" % [total_catches, ", ".join(catches)]
+	cast_button.disabled = false
 	cast_button.text = "CAST"
 	_set_status("%s %s caught! +%d coins" % [fish.rarity, fish.name, fish.value])
 
