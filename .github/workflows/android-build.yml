@@ -115,6 +115,10 @@ jobs:
         run: |
           godot --headless --editor --path . --quit
 
+      - name: Run fish data and persistence tests
+        run: |
+          godot --headless --path . --script res://tests/test_game_data.gd
+
       - name: Install Android build template and export debug APK
         run: |
           set -eux

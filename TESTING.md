@@ -18,11 +18,21 @@ docker run --rm -v "$PWD:/project" -w /project barichello/godot-ci:4.3 godot --h
 ```
 
 ## Gameplay smoke test
-1. Start the project and confirm Starter Island and the HUD load.
+1. Start the project and confirm the title menu and Starter Island load.
 2. Move toward the wooden pier.
 3. Tap **CAST**, wait for the bite prompt, then tap **HOOK**.
 4. Hold **REEL** until the progress meter completes or tension is managed successfully.
-5. Open Inventory and confirm the caught fish is present.
+5. Open Inventory and confirm the location's caught fish is present.
 6. Sell an unlocked fish and confirm coins update.
 7. Open Equipment or Bait and verify purchases/equipping update saved state.
-8. Close and reopen the game and confirm progression persists.
+8. Open Map, unlock a destination when eligible, and use **Travel** to visit it.
+9. Board the boat near the pier, steer across the water, and return near shore to exit.
+10. Close and reopen the game and confirm progression persists.
+
+Run the deterministic fish and save/load checks with:
+
+```sh
+godot --headless --path . --script res://tests/test_game_data.gd
+```
+
+Server-side smoke tests do not replace checking touchscreen layout and frame rate on a physical Android device.
