@@ -18,97 +18,216 @@ static func create(data: Dictionary, scale_factor: float = 1.0) -> Node3D:
 		body_material.roughness = 0.2
 
 	var body := MeshInstance3D.new()
-	var body_mesh := SphereMesh.new()
-	body_mesh.radius = 0.5
-	body_mesh.height = 1.4
-	body.mesh = body_mesh
-	body.rotation.x = deg_to_rad(90.0)
-	body.scale = Vector3(0.78, 0.75, 0.78) * scale_factor
-	match str(data.get("id","")):
-		"puffer":
-			body.scale = Vector3(0.95,0.88,0.92) * scale_factor
-		"reef_shark", "abyss_tuna":
-			body.scale = Vector3(0.64,0.58,1.15) * scale_factor
-		"ancient_ray":
-			body.scale = Vector3(1.35,0.28,1.0) * scale_factor
-		"leviathan":
-			body.scale = Vector3(0.88,1.25,0.82) * scale_factor
-		"snow_crab":
-			body.scale = Vector3(0.92,0.52,0.82) * scale_factor
+	body.name = "FishBody"
+	body.mesh = _build_body_mesh(str(data.get("id", "")), body_color, scale_factor)
 	body.material_override = body_material
 	fish.add_child(body)
 
-	var tail := MeshInstance3D.new()
-	var tail_mesh := SphereMesh.new()
-	tail_mesh.radius = 0.38
-	tail_mesh.height = 0.8
-	tail.mesh = tail_mesh
-	tail.scale = Vector3(0.35, 0.82, 0.16) * scale_factor
-	tail.position = Vector3(0, 0, -0.63 * scale_factor)
-	tail.material_override = _material(body_color.darkened(0.16))
-	tail.name = "FishTail"
-	fish.add_child(tail)
-
-	var dorsal := MeshInstance3D.new()
-	var dorsal_mesh := SphereMesh.new()
-	dorsal_mesh.radius = 0.32
-	dorsal_mesh.height = 0.55
-	dorsal.mesh = dorsal_mesh
-	dorsal.scale = Vector3(0.72, 0.26, 0.35) * scale_factor
-	dorsal.position = Vector3(0, 0.48 * scale_factor, -0.05 * scale_factor)
-	dorsal.material_override = _material(body_color.lightened(0.12))
-	fish.add_child(dorsal)
-
-	for side in [-1.0, 1.0]:
-		var fin := MeshInstance3D.new()
-		var fin_mesh := SphereMesh.new()
-		fin_mesh.radius = 0.25
-		fin_mesh.height = 0.42
-		fin.mesh = fin_mesh
-		fin.scale = Vector3(0.38, 0.20, 0.72) * scale_factor
-		fin.position = Vector3(side * 0.42 * scale_factor, -0.12 * scale_factor, -0.05 * scale_factor)
-		fin.rotation.z = side * 0.35
-		fin.material_override = _material(body_color.lightened(0.22))
-		fish.add_child(fin)
+	var fin_material := _material(body_color.lightened(0.18))
+	var tail_material := _material(body_color.darkened(0.16))
+	_add_tail(fish, tail_material, scale_factor)
+	_add_dorsal_fin(fish, fin_material, scale_factor)
+	_add_pectoral_fins(fish, fin_material, scale_factor)
 
 	var eye_material := _material(Color("#102535"))
 	for side in [-1.0, 1.0]:
 		var eye := MeshInstance3D.new()
 		var eye_mesh := SphereMesh.new()
-		eye_mesh.radius = 0.07 * scale_factor
-		eye_mesh.height = 0.14 * scale_factor
+		eye_mesh.radius = 0.065 * scale_factor
+		eye_mesh.height = 0.13 * scale_factor
 		eye.mesh = eye_mesh
-		eye.position = Vector3(side * 0.21 * scale_factor, 0.12 * scale_factor, 0.32 * scale_factor)
+		eye.position = Vector3(side * 0.26 * scale_factor, 0.12 * scale_factor, 0.30 * scale_factor)
 		eye.material_override = eye_material
 		fish.add_child(eye)
 
-	var gill := MeshInstance3D.new()
-	var gill_mesh := SphereMesh.new()
-	gill_mesh.radius = 0.10 * scale_factor
-	gill_mesh.height = 0.26 * scale_factor
-	gill.mesh = gill_mesh
-	gill.scale = Vector3(0.22, 1.0, 0.55)
-	gill.position = Vector3(0, -0.02 * scale_factor, 0.34 * scale_factor)
-	gill.material_override = _material(body_color.darkened(0.24))
-	fish.add_child(gill)
-
-	if str(data.get("id","")) == "snow_crab":
-		for side in [-1.0,1.0]:
-			for leg_index in range(3):
-				var crab_leg := MeshInstance3D.new()
-				var leg_mesh := CylinderMesh.new()
-				leg_mesh.top_radius = 0.025 * scale_factor
-				leg_mesh.bottom_radius = 0.045 * scale_factor
-				leg_mesh.height = 0.48 * scale_factor
-				crab_leg.mesh = leg_mesh
-				crab_leg.position = Vector3(side * (0.36 + leg_index * 0.04) * scale_factor,-0.17 * scale_factor,(leg_index - 1) * 0.2 * scale_factor)
-				crab_leg.rotation.z = side * 0.75
-				crab_leg.material_override = _material(body_color.darkened(0.12))
-				fish.add_child(crab_leg)
+	match str(data.get("id", "")):
+		"puffer":
+			_add_puffer_spines(fish, body_color, scale_factor)
+		"ancient_ray":
+			_add_ray_wings(fish, fin_material, scale_factor)
+		"snow_crab":
+			_add_crab_legs(fish, body_color, scale_factor)
+			_add_crab_claws(fish, fin_material, scale_factor)
+		"lantern_eel":
+			_add_lure(fish, body_color, scale_factor)
 	return fish
+
+static func _build_body_mesh(species_id: String, color: Color, scale_factor: float) -> ArrayMesh:
+	var profile: Array[Vector3] = [
+		Vector3(0.57, 0.035, 0.045),
+		Vector3(0.42, 0.20, 0.19),
+		Vector3(0.16, 0.34, 0.31),
+		Vector3(-0.15, 0.36, 0.33),
+		Vector3(-0.43, 0.25, 0.24),
+		Vector3(-0.64, 0.105, 0.12),
+		Vector3(-0.72, 0.02, 0.025)
+	]
+	match species_id:
+		"puffer":
+			profile = _scale_profile(profile, 0.92, 1.14, 1.3)
+		"reef_shark", "abyss_tuna", "leviathan":
+			profile = _scale_profile(profile, 1.32 if species_id == "leviathan" else 1.18, 0.78, 0.83)
+		"ancient_ray":
+			profile = _scale_profile(profile, 1.0, 1.48, 0.56)
+		"snow_crab":
+			profile = _scale_profile(profile, 0.86, 1.18, 0.8)
+		"lantern_eel":
+			profile = _scale_profile(profile, 1.32, 0.68, 0.72)
+		"minnow", "glass_minnow", "ice_minnow":
+			profile = _scale_profile(profile, 0.78, 0.68, 0.82)
+		"bluegill", "perch", "prism_perch":
+			profile = _scale_profile(profile, 0.82, 1.04, 1.42)
+		"carp", "ruin_carp", "koi", "rune_koi":
+			profile = _scale_profile(profile, 1.08, 1.28, 1.12)
+		"trout", "frostfin":
+			profile = _scale_profile(profile, 1.16, 0.94, 0.88)
+		"crystal_bass":
+			profile = _scale_profile(profile, 1.04, 1.12, 1.18)
+		"moonfin":
+			profile = _scale_profile(profile, 1.18, 0.98, 0.75)
+		"parrotfish":
+			profile = _scale_profile(profile, 0.92, 1.12, 1.08)
+
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	const RING_SEGMENTS := 14
+	for band in range(profile.size() - 1):
+		var front := profile[band]
+		var back := profile[band + 1]
+		for segment in range(RING_SEGMENTS):
+			var angle_a := TAU * float(segment) / RING_SEGMENTS
+			var angle_b := TAU * float(segment + 1) / RING_SEGMENTS
+			var p00 := _profile_vertex(front, angle_a, scale_factor)
+			var p01 := _profile_vertex(front, angle_b, scale_factor)
+			var p10 := _profile_vertex(back, angle_a, scale_factor)
+			var p11 := _profile_vertex(back, angle_b, scale_factor)
+			_add_body_triangle(surface, p00, p10, p01, color)
+			_add_body_triangle(surface, p01, p10, p11, color)
+	surface.generate_normals()
+	return surface.commit()
+
+static func _scale_profile(profile: Array[Vector3], length_scale: float, width_scale: float, height_scale: float) -> Array[Vector3]:
+	var scaled: Array[Vector3] = []
+	for section in profile:
+		scaled.append(Vector3(section.x * length_scale, section.y * width_scale, section.z * height_scale))
+	return scaled
+
+static func _profile_vertex(section: Vector3, angle: float, scale_factor: float) -> Vector3:
+	return Vector3(cos(angle) * section.y, sin(angle) * section.z, section.x) * scale_factor
+
+static func _add_body_triangle(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, base_color: Color) -> void:
+	for point in [a, b, c]:
+		var shade := base_color.darkened(0.2) if point.y < -0.12 else base_color.lightened(0.08)
+		surface.set_color(shade)
+		surface.add_vertex(point)
+
+static func _add_tail(fish: Node3D, material: StandardMaterial3D, scale_factor: float) -> void:
+	var points := [
+		Vector3(0, 0, -0.64), Vector3(-0.48, 0.38, -1.08), Vector3(-0.23, 0.04, -0.83),
+		Vector3(-0.23, 0.04, -0.83), Vector3(-0.48, -0.34, -1.08), Vector3(0, 0, -0.64),
+		Vector3(0, 0, -0.64), Vector3(0.48, 0.38, -1.08), Vector3(0.23, 0.04, -0.83),
+		Vector3(0.23, 0.04, -0.83), Vector3(0.48, -0.34, -1.08), Vector3(0, 0, -0.64)
+	]
+	_add_fin_mesh(fish, "ForkedTail", points, material, scale_factor)
+
+static func _add_dorsal_fin(fish: Node3D, material: StandardMaterial3D, scale_factor: float) -> void:
+	var points := [
+		Vector3(-0.12, 0.27, 0.06), Vector3(0, 0.70, -0.30), Vector3(0.12, 0.27, 0.06),
+		Vector3(-0.08, -0.24, -0.30), Vector3(0, -0.46, -0.52), Vector3(0.08, -0.24, -0.30)
+	]
+	_add_fin_mesh(fish, "DorsalAndVentralFins", points, material, scale_factor)
+
+static func _add_pectoral_fins(fish: Node3D, material: StandardMaterial3D, scale_factor: float) -> void:
+	for side in [-1.0, 1.0]:
+		var points := [
+			Vector3(side * 0.27, -0.04, 0.10),
+			Vector3(side * 0.88, -0.36, -0.42),
+			Vector3(side * 0.42, -0.24, 0.02)
+		]
+		_add_fin_mesh(fish, "PectoralFin", points, material, scale_factor)
+
+static func _add_fin_mesh(fish: Node3D, label: String, points: Array, material: StandardMaterial3D, scale_factor: float) -> void:
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for index in range(0, points.size(), 3):
+		var a: Vector3 = points[index] * scale_factor
+		var b: Vector3 = points[index + 1] * scale_factor
+		var c: Vector3 = points[index + 2] * scale_factor
+		surface.add_vertex(a)
+		surface.add_vertex(b)
+		surface.add_vertex(c)
+		surface.add_vertex(c)
+		surface.add_vertex(b)
+		surface.add_vertex(a)
+	surface.generate_normals()
+	var fin := MeshInstance3D.new()
+	fin.name = label
+	fin.mesh = surface.commit()
+	fin.material_override = material
+	fish.add_child(fin)
+
+static func _add_puffer_spines(fish: Node3D, color: Color, scale_factor: float) -> void:
+	var material := _material(color.darkened(0.12))
+	for side in [-1.0, 1.0]:
+		for index in range(5):
+			var y := -0.24 + float(index) * 0.12
+			var z := 0.25 - float(index) * 0.12
+			var points := [
+				Vector3(side * 0.29, y, z),
+				Vector3(side * 0.52, y + 0.10, z - 0.04),
+				Vector3(side * 0.32, y + 0.12, z - 0.08)
+			]
+			_add_fin_mesh(fish, "PufferSpine", points, material, scale_factor)
+
+static func _add_ray_wings(fish: Node3D, material: StandardMaterial3D, scale_factor: float) -> void:
+	for side in [-1.0, 1.0]:
+		var points := [
+			Vector3(side * 0.22, 0.1, 0.17),
+			Vector3(side * 1.35, -0.04, -0.08),
+			Vector3(side * 0.28, -0.15, -0.48)
+		]
+		_add_fin_mesh(fish, "RayWing", points, material, scale_factor)
+
+static func _add_crab_legs(fish: Node3D, color: Color, scale_factor: float) -> void:
+	for side in [-1.0, 1.0]:
+		for leg_index in range(3):
+			var leg := MeshInstance3D.new()
+			var mesh := CylinderMesh.new()
+			mesh.top_radius = 0.025 * scale_factor
+			mesh.bottom_radius = 0.045 * scale_factor
+			mesh.height = 0.48 * scale_factor
+			leg.mesh = mesh
+			leg.position = Vector3(side * (0.36 + leg_index * 0.04) * scale_factor, -0.17 * scale_factor, (leg_index - 1) * 0.2 * scale_factor)
+			leg.rotation.z = side * 0.75
+			leg.material_override = _material(color.darkened(0.12))
+			fish.add_child(leg)
+
+static func _add_crab_claws(fish: Node3D, material: StandardMaterial3D, scale_factor: float) -> void:
+	for side in [-1.0, 1.0]:
+		var points := [
+			Vector3(side * 0.3, -0.05, 0.2),
+			Vector3(side * 0.73, 0.16, 0.38),
+			Vector3(side * 0.53, -0.20, 0.45)
+		]
+		_add_fin_mesh(fish, "CrabClaw", points, material, scale_factor)
+
+static func _add_lure(fish: Node3D, color: Color, scale_factor: float) -> void:
+	var lure := MeshInstance3D.new()
+	var mesh := SphereMesh.new()
+	mesh.radius = 0.11 * scale_factor
+	mesh.height = 0.22 * scale_factor
+	lure.mesh = mesh
+	lure.position = Vector3(0, 0.44 * scale_factor, 0.54 * scale_factor)
+	var material := _material(color.lightened(0.35))
+	material.emission_enabled = true
+	material.emission = color
+	material.emission_energy_multiplier = 1.2
+	lure.material_override = material
+	fish.add_child(lure)
 
 static func _material(color: Color) -> StandardMaterial3D:
 	var material := StandardMaterial3D.new()
 	material.albedo_color = color
 	material.roughness = 0.34
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	return material

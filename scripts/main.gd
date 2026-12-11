@@ -197,38 +197,40 @@ func _build_world(location_name: String) -> void:
 	ocean_mesh = _add_box(world_root, "AnimatedOcean", Vector3(0, -2.7, 0), Vector3(220, 1.2, 220), ocean_material)
 
 	var land_radius: float = float(location_style["radius"])
-	current_land_radius = land_radius
-	_add_cylinder(world_root, "SandyIsland", Vector3(0, -1.0, 0), land_radius + 3.5, 3.0, location_style["sand"])
-	_add_cylinder(world_root, "GrassIsland", Vector3(0, 0.12, 0), land_radius, 0.45, location_style["land"])
+	var terrain_scale := _location_terrain_scale(location_name)
+	current_land_radius = land_radius * minf(terrain_scale.x, terrain_scale.z) * 0.9
+	var sand_layer := _add_cylinder(world_root, "SandyIsland", Vector3(0, -1.0, 0), land_radius + 3.5, 3.0, location_style["sand"])
+	sand_layer.scale = terrain_scale
+	var terrain := MeshInstance3D.new()
+	terrain.name = "SculptedBiomeTerrain"
+	terrain.mesh = _build_terrain_mesh(location_name, land_radius, terrain_scale, location_style["land"], location_style["accent"])
+	terrain.position.y = 0.12
+	var terrain_material := _material(location_style["land"])
+	terrain_material.vertex_color_use_as_albedo = true
+	terrain_material.roughness = 0.88
+	terrain.material_override = terrain_material
+	world_root.add_child(terrain)
 	var island_collision := StaticBody3D.new()
 	island_collision.name = "IslandGroundCollision"
 	island_collision.position = Vector3(0, 0.12, 0)
 	var island_shape := CollisionShape3D.new()
-	var island_cylinder := CylinderShape3D.new()
-	island_cylinder.radius = land_radius
-	island_cylinder.height = 0.45
-	island_shape.shape = island_cylinder
+	island_shape.shape = terrain.mesh.create_trimesh_shape()
 	island_collision.add_child(island_shape)
 	world_root.add_child(island_collision)
 
-	# Terrain details and paths
-	for z in range(-15, 18, 3):
-		_add_sphere(world_root, "PathPebble", Vector3(rng.randf_range(-1.2,1.2), 0.38, z), 0.18, Color("#d7c8a1"))
-	for i in range(40):
-		var angle := rng.randf() * TAU
-		var radius := rng.randf_range(maxf(10.0,land_radius - 9.0),land_radius - 2.0)
-		var pos := Vector3(cos(angle) * radius, 0.45, sin(angle) * radius)
-		_add_sphere(world_root, "GrassTuft", pos, rng.randf_range(0.12,0.22), Color("#71ba63"))
+	_build_region_terrain_details(location_name, location_style, land_radius)
 
 	# Main dock
-	for i in range(11):
-		var plank_position := Vector3(0, 0.55, 7.0 + i * 1.35)
-		var plank_size := Vector3(5.4, 0.28, 1.2)
-		_add_box(world_root, "DockPlank", plank_position, plank_size, Color("#9f6842"))
+	var dock_style := _location_dock_style(location_name)
+	for i in range(int(dock_style["count"])):
+		var plank_position := Vector3(0, 0.55, 7.0 + i * float(dock_style["spacing"]))
+		var plank_size: Vector3 = dock_style["size"]
+		_add_box(world_root, "DockPlank", plank_position, plank_size, dock_style["plank_color"])
 		_add_box_collider(world_root, "DockCollision", plank_position, plank_size)
-	var ramp_position := Vector3(0,0.3925,5.5)
-	var ramp_size := Vector3(5.4,0.25,4.0)
-	var dock_ramp := _add_box(world_root,"DockRamp",ramp_position,ramp_size,Color("#a27149"))
+	var ramp_position := Vector3(0, 0.3925, 5.5)
+	var ramp_size := Vector3(dock_style["size"].x, 0.25, 4.0)
+	var ramp_color: Color = dock_style["ramp_color"]
+	var dock_ramp := _add_box(world_root, "DockRamp", ramp_position, ramp_size, ramp_color)
 	dock_ramp.rotation.x = deg_to_rad(-5.0)
 	var ramp_body := StaticBody3D.new()
 	ramp_body.position = ramp_position
@@ -239,9 +241,10 @@ func _build_world(location_name: String) -> void:
 	ramp_shape.shape = ramp_box
 	ramp_body.add_child(ramp_shape)
 	world_root.add_child(ramp_body)
-	for x in [-2.35, 2.35]:
-		for z in [8.0, 12.0, 16.0, 20.0]:
-			_add_cylinder(world_root, "DockPost", Vector3(x, 0.0, z), 0.18, 1.5, Color("#68452f"))
+	for x in [-1.0, 1.0]:
+		for i in range(0, int(dock_style["count"]), 3):
+			var z := 7.5 + float(i) * float(dock_style["spacing"])
+			_add_cylinder(world_root, "DockPost", Vector3(x * (dock_style["size"].x * 0.5 - 0.3), 0.0, z), 0.18, 1.5, dock_style["post_color"])
 
 	if location_name == "Starter Island":
 		_build_shop("Fishing Shop", Vector3(-9, 1.8, -6), "Fishing Shop")
@@ -249,33 +252,12 @@ func _build_world(location_name: String) -> void:
 		_build_npc("Bait Keeper", Vector3(-9, 0.9, -2.1), Color("#ef9d5d"))
 		_build_npc("Quest Captain", Vector3(4.5, 0.9, -10), Color("#5fc1db"))
 
-	var sign_pos := Vector3(0, 1.0, -17)
+	var sign_z := -minf(17.0, current_land_radius - 3.0)
+	var sign_pos := Vector3(0, 1.0, sign_z)
 	_add_box(world_root, "IslandSignPost", sign_pos, Vector3(0.28, 2.0, 0.28), Color("#75513a"))
-	_add_box(world_root, "StarterIslandSign", sign_pos + Vector3(0, 1.25, 0), Vector3(5.0, 1.2, 0.25), Color("#ffe0a3"))
+	_add_box(world_root, location_name.replace(" ", "") + "Sign", sign_pos + Vector3(0, 1.25, 0), Vector3(5.0, 1.2, 0.25), location_style["sand"])
 
-	if location_name in ["Starter Island", "Tropical Paradise"]:
-		for p in [Vector3(-17,-0.2,-8), Vector3(15,-0.2,-11), Vector3(18,-0.2,5), Vector3(-16,-0.2,12), Vector3(8,-0.2,-18), Vector3(-20,-0.2,2)]:
-			_add_palm(p)
-	else:
-		for p in [Vector3(-17,0,-8), Vector3(15,0,-11), Vector3(18,0,5), Vector3(-16,0,12), Vector3(8,0,-18), Vector3(-20,0,2)]:
-			_add_rock(p, location_style["rock"])
-	if location_name == "Crystal Lake":
-		for p in [Vector3(-8,0,-10), Vector3(12,0,7), Vector3(-15,0,6), Vector3(8,0,-16)]:
-			_add_crystal(p, location_style["accent"])
-	elif location_name == "Frozen Arctic":
-		_add_box(world_root, "IceFishingPlatform", Vector3(0,0.42,10), Vector3(8,0.35,5), Color("#b4efff"))
-	elif location_name == "Ancient Ruins":
-		for i in range(4):
-			_add_cylinder(world_root, "AncientPillar", Vector3(-12 + i * 8, 2.0, -12), 0.7, 4.0, Color("#987f62"))
-			_add_box(world_root, "PillarBase", Vector3(-12 + i * 8, 0.55, -12), Vector3(2.2,0.6,2.2), Color("#b39a70"))
-	elif location_name == "Deep Sea":
-		for i in range(5):
-			var x := -14.0 + float(i) * 7.0
-			_add_cylinder(world_root, "AbyssVent", Vector3(x,0.9,-12), 0.55, 1.8, Color("#314e67"))
-			_add_sphere(world_root, "VentGlow", Vector3(x,1.9,-12), 0.42, Color("#42d8df"))
-	elif location_name == "Tropical Paradise":
-		for pos in [Vector3(-11,0,9),Vector3(12,0,8),Vector3(-14,0,-12),Vector3(14,0,-11)]:
-			_add_crystal(pos,Color("#ef9174"))
+	_build_region_landmarks(location_name, location_style)
 
 	for i in range(8):
 		var angle := TAU * float(i) / 8.0
@@ -292,6 +274,193 @@ func _location_style(location: String) -> Dictionary:
 		"Ancient Ruins": {"water":Color("#276d78"),"land":Color("#707a4a"),"sand":Color("#b6a275"),"rock":Color("#827967"),"accent":Color("#8df0bc"),"sky":Color("#596e71"),"horizon":Color("#b1c2a9"),"ground":Color("#91916c"),"radius":27.5}
 	}
 	return styles.get(location, styles["Starter Island"])
+
+func _location_terrain_scale(location: String) -> Vector3:
+	match location:
+		"Crystal Lake":
+			return Vector3(1.0, 1.0, 0.72)
+		"Tropical Paradise":
+			return Vector3(1.0, 1.0, 0.84)
+		"Frozen Arctic":
+			return Vector3(1.08, 1.0, 0.82)
+		"Deep Sea":
+			return Vector3(0.72, 1.0, 0.68)
+		"Ancient Ruins":
+			return Vector3(1.08, 1.0, 0.78)
+	return Vector3.ONE
+
+func _location_dock_style(location: String) -> Dictionary:
+	var styles := {
+		"Starter Island": {"count": 11, "spacing": 1.35, "size": Vector3(5.4, 0.28, 1.2), "plank_color": Color("#9f6842"), "ramp_color": Color("#a27149"), "post_color": Color("#68452f")},
+		"Crystal Lake": {"count": 9, "spacing": 1.5, "size": Vector3(5.0, 0.3, 1.35), "plank_color": Color("#82999c"), "ramp_color": Color("#a5c9c4"), "post_color": Color("#526b70")},
+		"Tropical Paradise": {"count": 10, "spacing": 1.45, "size": Vector3(6.2, 0.24, 1.4), "plank_color": Color("#b67b4c"), "ramp_color": Color("#d0a063"), "post_color": Color("#775038")},
+		"Frozen Arctic": {"count": 7, "spacing": 1.6, "size": Vector3(7.2, 0.34, 1.8), "plank_color": Color("#b5e7ee"), "ramp_color": Color("#b5e7ee"), "post_color": Color("#668b9a")},
+		"Deep Sea": {"count": 12, "spacing": 1.35, "size": Vector3(4.8, 0.4, 1.25), "plank_color": Color("#526e86"), "ramp_color": Color("#415a70"), "post_color": Color("#354758")},
+		"Ancient Ruins": {"count": 9, "spacing": 1.5, "size": Vector3(7.0, 0.42, 1.6), "plank_color": Color("#91846c"), "ramp_color": Color("#a49473"), "post_color": Color("#71664f")}
+	}
+	return styles.get(location, styles["Starter Island"])
+
+func _build_terrain_mesh(location: String, radius: float, terrain_scale: Vector3, land_color: Color, accent: Color) -> ArrayMesh:
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	const RINGS := 9
+	const SEGMENTS := 64
+	var center := Vector3.ZERO
+	for segment in range(SEGMENTS):
+		var angle_a := TAU * float(segment) / SEGMENTS
+		var angle_b := TAU * float(segment + 1) / SEGMENTS
+		_add_terrain_triangle(surface, center, _terrain_point(location, angle_a, 1.0 / RINGS, radius, terrain_scale), _terrain_point(location, angle_b, 1.0 / RINGS, radius, terrain_scale), land_color, accent)
+	for ring in range(1, RINGS):
+		var inner_ratio := float(ring) / RINGS
+		var outer_ratio := float(ring + 1) / RINGS
+		for segment in range(SEGMENTS):
+			var angle_a := TAU * float(segment) / SEGMENTS
+			var angle_b := TAU * float(segment + 1) / SEGMENTS
+			var inner_a := _terrain_point(location, angle_a, inner_ratio, radius, terrain_scale)
+			var inner_b := _terrain_point(location, angle_b, inner_ratio, radius, terrain_scale)
+			var outer_a := _terrain_point(location, angle_a, outer_ratio, radius, terrain_scale)
+			var outer_b := _terrain_point(location, angle_b, outer_ratio, radius, terrain_scale)
+			_add_terrain_triangle(surface, inner_a, outer_a, outer_b, land_color, accent)
+			_add_terrain_triangle(surface, inner_a, inner_b, outer_b, land_color, accent)
+	surface.generate_normals()
+	return surface.commit()
+
+func _terrain_point(location: String, angle: float, radial_ratio: float, radius: float, terrain_scale: Vector3) -> Vector3:
+	var seed := float(["Starter Island", "Crystal Lake", "Tropical Paradise", "Frozen Arctic", "Deep Sea", "Ancient Ruins"].find(location))
+	var coastline := 1.0 + 0.045 * sin(angle * 3.0 + seed) + 0.025 * cos(angle * 5.0 - seed)
+	var ridge_strength := 0.12 if location == "Starter Island" else 0.24
+	var elevation := radial_ratio * (sin(angle * 4.0 + seed) * ridge_strength + cos(angle * 7.0 - seed) * ridge_strength * 0.45)
+	return Vector3(
+		cos(angle) * radius * radial_ratio * coastline * terrain_scale.x,
+		elevation,
+		sin(angle) * radius * radial_ratio * coastline * terrain_scale.z
+	)
+
+func _add_terrain_triangle(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, land_color: Color, accent: Color) -> void:
+	for point in [a, b, c]:
+		var color_blend := clampf((point.y + 0.2) * 0.32, 0.0, 0.24)
+		surface.set_color(land_color.lerp(accent, color_blend))
+		surface.add_vertex(point)
+
+func _build_region_terrain_details(location: String, style: Dictionary, radius: float) -> void:
+	match location:
+		"Starter Island":
+			for z in range(-15, 18, 3):
+				_add_sphere(world_root, "PathPebble", Vector3(rng.randf_range(-1.2, 1.2), 0.38, z), 0.18, Color("#d7c8a1"))
+			for i in range(40):
+				var angle := rng.randf() * TAU
+				var distance := rng.randf_range(maxf(10.0, radius - 9.0), radius - 2.0)
+				_add_sphere(world_root, "GrassTuft", Vector3(cos(angle) * distance, 0.45, sin(angle) * distance), rng.randf_range(0.12, 0.22), Color("#71ba63"))
+		"Crystal Lake":
+			_add_cylinder(world_root, "MirrorLake", Vector3(0, 0.365, -13.0), 5.2, 0.06, style["water"])
+			_add_cylinder(world_root, "LakeShore", Vector3(0, 0.36, -13.0), 6.8, 0.035, style["sand"])
+			for pos in [Vector3(-11, 0, -10), Vector3(11, 0, -10), Vector3(-13, 0, 3), Vector3(13, 0, 4), Vector3(-9, 0, 12), Vector3(9, 0, 12)]:
+				_add_crystal(pos, style["accent"])
+			for pos in [Vector3(-17, 0, -15), Vector3(17, 0, -13), Vector3(-18, 0, 13), Vector3(18, 0, 14)]:
+				_add_willow(pos, style["land"])
+		"Tropical Paradise":
+			_add_cylinder(world_root, "HiddenLagoon", Vector3(9, 0.37, -8), 8.5, 0.08, style["water"])
+			_add_cylinder(world_root, "LagoonSandbar", Vector3(9, 0.35, -8), 10.2, 0.07, style["sand"])
+			for pos in [Vector3(-18, -0.2, -13), Vector3(-12, -0.2, 14), Vector3(17, -0.2, 14), Vector3(18, -0.2, -14), Vector3(5, -0.2, -19)]:
+				_add_palm(pos)
+			for pos in [Vector3(-12, 0, 8), Vector3(13, 0, 9), Vector3(-15, 0, -12), Vector3(15, 0, -12)]:
+				_add_coral_cluster(pos, style["accent"])
+			_add_box(world_root, "BeachCabana", Vector3(-13, 1.25, -2), Vector3(4.5, 2.5, 3.5), Color("#e6bc7c"))
+			_add_box(world_root, "CabanaRoof", Vector3(-13, 2.8, -2), Vector3(5.2, 0.5, 4.2), Color("#bb6949"))
+		"Frozen Arctic":
+			for i in range(7):
+				var x := -18.0 + float(i) * 6.0
+				_add_box(world_root, "IceFissure", Vector3(x, 0.37, -10), Vector3(0.22, 0.025, 14), Color("#397d9b"))
+			for pos in [Vector3(-19, 0, -15), Vector3(19, 0, -13), Vector3(-19, 0, 13), Vector3(19, 0, 14)]:
+				_add_glacier_spire(pos, style["accent"])
+			for pos in [Vector3(-15, 0, -3), Vector3(15, 0, -7), Vector3(-17, 0, 10), Vector3(17, 0, 11)]:
+				_add_conifer(pos, style["rock"])
+			_add_box(world_root, "IceFishingHut", Vector3(-11, 1.5, -8), Vector3(4.5, 3, 4), Color("#b4dce4"))
+			_add_box(world_root, "HutRoof", Vector3(-11, 3.2, -8), Vector3(5, 0.5, 4.5), Color("#7299aa"))
+		"Deep Sea":
+			_add_box(world_root, "AbyssTrench", Vector3(0, 0.37, -12), Vector3(29, 0.08, 3.8), Color("#0b2444"))
+			_add_box(world_root, "AbyssTrenchRim", Vector3(0, 0.42, -9.5), Vector3(29, 0.3, 0.6), style["rock"])
+			for i in range(6):
+				var x := -12.5 + float(i) * 5.0
+				_add_cylinder(world_root, "BasaltVent", Vector3(x, 1.2, -15), 0.7, 2.4, style["rock"])
+				_add_sphere(world_root, "VentGlow", Vector3(x, 2.5, -15), 0.35, style["accent"])
+				_add_coral_cluster(Vector3(x, 0.3, 8.5), style["accent"])
+			_build_archway(Vector3(0, 0.5, -12), 12, 7, style["rock"])
+		"Ancient Ruins":
+			for x in [-12.0, -6.0, 0.0, 6.0, 12.0]:
+				_add_box(world_root, "SunkenCausewayStone", Vector3(x, 0.39, -9), Vector3(5.6, 0.25, 2.8), style["sand"])
+			for pos in [Vector3(-18, 0, -15), Vector3(18, 0, -15), Vector3(-18, 0, 13), Vector3(18, 0, 13)]:
+				_add_rock(pos, style["rock"])
+
+func _build_region_landmarks(location: String, style: Dictionary) -> void:
+	match location:
+		"Starter Island":
+			for pos in [Vector3(-17, -0.2, -8), Vector3(15, -0.2, -11), Vector3(18, -0.2, 5), Vector3(-16, -0.2, 12), Vector3(8, -0.2, -18), Vector3(-20, -0.2, 2)]:
+				_add_palm(pos)
+		"Crystal Lake":
+			_build_archway(Vector3(-15, 0.5, -12), 10, 5.5, style["rock"])
+			_add_crystal(Vector3(-5, 0, -14), style["accent"])
+			_add_crystal(Vector3(6, 0, -15), style["accent"])
+		"Tropical Paradise":
+			for pos in [Vector3(-17, -0.2, 4), Vector3(17, -0.2, 4), Vector3(-5, -0.2, 17), Vector3(7, -0.2, -18)]:
+				_add_palm(pos)
+			_add_box(world_root, "ReefLookout", Vector3(14, 1.0, -3), Vector3(3.2, 2.0, 2.5), Color("#d8a970"))
+		"Frozen Arctic":
+			_add_box(world_root, "IceFishingPlatform", Vector3(0, 0.42, 10), Vector3(8, 0.35, 5), Color("#b4efff"))
+			_build_archway(Vector3(0, 0.5, -18), 14, 8, style["rock"])
+		"Deep Sea":
+			_add_box(world_root, "ResearchPlatform", Vector3(-10, 0.8, 2), Vector3(7, 1.6, 5), Color("#364c61"))
+			_add_cylinder(world_root, "SubmersibleTower", Vector3(-10, 2.0, 2), 1.4, 2.5, style["accent"])
+		"Ancient Ruins":
+			_build_archway(Vector3(0, 0.5, -10), 14, 7, style["rock"])
+			for i in range(5):
+				var x := -10.0 + float(i) * 5.0
+				_add_cylinder(world_root, "TemplePillar", Vector3(x, 2.0, -16), 0.65, 4.0, Color("#987f62"))
+				_add_box(world_root, "PillarBase", Vector3(x, 0.55, -16), Vector3(2.0, 0.6, 2.0), Color("#b39a70"))
+			_add_box(world_root, "TempleAltar", Vector3(0, 0.9, -18.0), Vector3(4.5, 1.8, 2.5), style["accent"])
+
+func _build_archway(pos: Vector3, width: float, height: float, color: Color) -> void:
+	for side in [-1.0, 1.0]:
+		_add_box(world_root, "ArchPillar", pos + Vector3(side * width * 0.5, height * 0.5, 0), Vector3(0.9, height, 1.1), color)
+		_add_box(world_root, "ArchBase", pos + Vector3(side * width * 0.5, 0.35, 0), Vector3(1.8, 0.7, 2.0), color.lightened(0.12))
+	_add_box(world_root, "ArchLintel", pos + Vector3(0, height, 0), Vector3(width + 1.8, 1.1, 1.4), color)
+
+func _add_willow(pos: Vector3, color: Color) -> void:
+	_add_cylinder(world_root, "WillowTrunk", pos + Vector3(0, 2.0, 0), 0.42, 4.0, Color("#655443"))
+	for side in [-1.0, 1.0]:
+		_add_sphere(world_root, "WillowCrown", pos + Vector3(side * 1.2, 3.5, 0), 1.45, color.darkened(0.12))
+		_add_cylinder(world_root, "WillowBough", pos + Vector3(side * 1.2, 2.2, 0), 0.08, 2.8, color)
+
+func _add_conifer(pos: Vector3, color: Color) -> void:
+	_add_cylinder(world_root, "ConiferTrunk", pos + Vector3(0, 1.0, 0), 0.22, 2.0, Color("#55493e"))
+	for tier in range(3):
+		var cone := MeshInstance3D.new()
+		var mesh := CylinderMesh.new()
+		mesh.top_radius = 0.0
+		mesh.bottom_radius = 1.2 - tier * 0.22
+		mesh.height = 2.4
+		cone.mesh = mesh
+		cone.position = pos + Vector3(0, 2.0 + tier * 0.85, 0)
+		cone.material_override = _material(color.lightened(float(tier) * 0.08))
+		world_root.add_child(cone)
+
+func _add_glacier_spire(pos: Vector3, color: Color) -> void:
+	var spire := MeshInstance3D.new()
+	var mesh := PrismMesh.new()
+	mesh.size = Vector3(3.5, rng.randf_range(5.0, 9.0), 3.2)
+	spire.mesh = mesh
+	spire.position = pos + Vector3(0, mesh.size.y * 0.5, 0)
+	spire.material_override = _material(color)
+	world_root.add_child(spire)
+
+func _add_coral_cluster(pos: Vector3, color: Color) -> void:
+	for branch in range(5):
+		var angle := TAU * float(branch) / 5.0
+		var direction := Vector3(cos(angle), 0, sin(angle))
+		var length := rng.randf_range(1.0, 2.0)
+		var segment := _add_cylinder(world_root, "CoralBranch", pos + direction * length * 0.35 + Vector3(0, length * 0.35, 0), 0.14, length, color)
+		segment.rotation.z = -direction.x * 0.55
+		segment.rotation.x = direction.z * 0.55
 
 func _add_rock(pos: Vector3, color: Color) -> void:
 	var rock := MeshInstance3D.new()
@@ -1777,7 +1946,7 @@ func _add_box(parent: Node, label: String, pos: Vector3, dimensions: Vector3, ma
 	parent.add_child(mesh_instance)
 	return mesh_instance
 
-func _add_cylinder(parent: Node, label: String, pos: Vector3, radius: float, height: float, color: Color) -> void:
+func _add_cylinder(parent: Node, label: String, pos: Vector3, radius: float, height: float, color: Color) -> MeshInstance3D:
 	var mesh_instance := MeshInstance3D.new()
 	mesh_instance.name = label
 	var mesh := CylinderMesh.new()
@@ -1788,6 +1957,7 @@ func _add_cylinder(parent: Node, label: String, pos: Vector3, radius: float, hei
 	mesh_instance.position = pos
 	mesh_instance.material_override = _material(color)
 	parent.add_child(mesh_instance)
+	return mesh_instance
 
 func _add_sphere(parent: Node, label: String, pos: Vector3, radius: float, color: Color) -> void:
 	var mesh_instance := MeshInstance3D.new()

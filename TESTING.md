@@ -29,7 +29,7 @@ docker run --rm -v "$PWD:/project" -w /project barichello/godot-ci:4.3 godot --h
 9. Board the boat near the pier, steer across the water, and return near shore to exit.
 10. Close and reopen the game and confirm progression persists.
 
-Run the deterministic fish and save/load checks with:
+Run the deterministic fish, distinct terrain-footprint, generated-fish-mesh, and save/load checks with:
 
 ```sh
 godot --headless --path . --script res://tests/test_game_data.gd

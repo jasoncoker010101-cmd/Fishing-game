@@ -2,6 +2,8 @@ extends SceneTree
 
 const DB = preload("res://scripts/fish_database.gd")
 const SAVE = preload("res://scripts/save_manager.gd")
+const FISH_MODEL = preload("res://scripts/fish_model.gd")
+const GAME = preload("res://scripts/main.gd")
 
 func _initialize() -> void:
 	call_deferred("_run_tests")
@@ -25,6 +27,34 @@ func _run_tests() -> void:
 			assert(float(fish["weight"]) >= float(fish["min_weight"]))
 			assert(float(fish["weight"]) <= float(fish["max_weight"]))
 			assert(int(fish["value"]) > 0)
+
+	var game = GAME.new()
+	var terrain_scales: Dictionary = {}
+	var dock_widths: Dictionary = {}
+	for location in locations:
+		var terrain_scale: Vector3 = game._location_terrain_scale(location)
+		assert(not terrain_scales.has(terrain_scale), "Destinations should not share the same terrain footprint.")
+		terrain_scales[terrain_scale] = true
+		var dock_style: Dictionary = game._location_dock_style(location)
+		assert(not dock_widths.has(dock_style["size"].x), "Destinations should not share the same pier layout.")
+		dock_widths[dock_style["size"].x] = true
+		var terrain_mesh: ArrayMesh = game._build_terrain_mesh(location, 23.5, terrain_scale, Color("#58a85d"), Color("#97f4f3"))
+		assert(terrain_mesh.get_surface_count() == 1, "Each destination should build a triangulated terrain surface.")
+		assert(terrain_mesh.create_trimesh_shape() is ConcavePolygonShape3D, "Terrain should provide matching ground collision.")
+		var terrain_arrays := terrain_mesh.surface_get_arrays(0)
+		var terrain_normals: PackedVector3Array = terrain_arrays[Mesh.ARRAY_NORMAL]
+		assert(terrain_normals[0].y > 0.8, "Terrain mesh normals should face up for ground collision: " + str(terrain_normals[0]))
+	game.free()
+	var fish_dimensions: Dictionary = {}
+	for species in DB.FISH:
+		var model: Node3D = FISH_MODEL.create(species)
+		var body := model.get_node_or_null("FishBody") as MeshInstance3D
+		assert(body != null and body.mesh is ArrayMesh, "Each fish should use a generated body mesh.")
+		assert(body.mesh.get_surface_count() == 1, "Fish body mesh should have a rendered surface.")
+		fish_dimensions[species["id"]] = body.mesh.get_aabb().size
+		model.free()
+	assert(fish_dimensions["minnow"] != fish_dimensions["puffer"], "Fish species should have distinct body silhouettes.")
+	assert(fish_dimensions["minnow"] != fish_dimensions["ancient_ray"], "Special species should have distinct body silhouettes.")
 
 	var state: Dictionary = SAVE.default_state()
 	state["coins"] = 4242
@@ -51,5 +81,5 @@ func _run_tests() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVE.SAVE_PATH))
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVE.SAVE_BACKUP_PATH))
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVE.SAVE_PATH + ".tmp"))
-	print("Game data tests passed: location-specific catches, weight/value ranges, and save/load.")
+	print("Game data tests passed: regional catches, unique terrain footprints, generated fish meshes, and save recovery.")
 	quit(0)
