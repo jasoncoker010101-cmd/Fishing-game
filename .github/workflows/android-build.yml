@@ -52,6 +52,25 @@ jobs:
 
           adb start-server
 
+      - name: Install matching Godot 4.3 export templates
+        run: |
+          set -eux
+          TEMPLATE_ARCHIVE="$RUNNER_TEMP/Godot_v4.3-stable_export_templates.tpz"
+          TEMPLATE_EXTRACT="$RUNNER_TEMP/godot-export-templates"
+          TEMPLATE_DEST="$HOME/.local/share/godot/export_templates/4.3.stable"
+          mkdir -p "$TEMPLATE_EXTRACT" "$TEMPLATE_DEST"
+          curl --fail --location --retry 3 \
+            "https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz" \
+            --output "$TEMPLATE_ARCHIVE"
+          unzip -q "$TEMPLATE_ARCHIVE" -d "$TEMPLATE_EXTRACT"
+          find "$TEMPLATE_EXTRACT" -type f \\( -name 'android_debug.apk' -o -name 'android_release.apk' -o -name 'android_source.zip' -o -name 'version.txt' \\) \\
+            -exec cp {} "$TEMPLATE_DEST/" \\;
+          test -s "$TEMPLATE_DEST/android_debug.apk"
+          test -s "$TEMPLATE_DEST/android_release.apk"
+          test -s "$TEMPLATE_DEST/version.txt"
+          echo "Installed Godot export templates:"
+          ls -lh "$TEMPLATE_DEST"
+
       - name: Verify project imports and scripts
         run: |
           godot --headless --editor --path . --quit
