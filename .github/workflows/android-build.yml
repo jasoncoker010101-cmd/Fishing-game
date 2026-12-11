@@ -52,6 +52,14 @@ jobs:
 
           adb start-server
 
+      - name: Install download utilities
+        run: |
+          set -eux
+          apt-get update
+          apt-get install -y --no-install-recommends curl unzip
+          command -v curl
+          command -v unzip
+
       - name: Install matching Godot 4.3 export templates
         run: |
           set -eux
