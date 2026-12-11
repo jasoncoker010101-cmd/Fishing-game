@@ -109,6 +109,7 @@ jobs:
       - name: Export debug APK
         run: |
           mkdir -p build/android
+          godot --headless --path . --install-android-build-template
           export GODOT_ANDROID_KEYSTORE_DEBUG_PATH="$HOME/debug.keystore"
           export GODOT_ANDROID_KEYSTORE_DEBUG_USER="androiddebugkey"
           export GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD="android"

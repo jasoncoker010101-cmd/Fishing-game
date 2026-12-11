@@ -69,10 +69,10 @@ func _build_world() -> void:
 	# Camera: elevated third-person-style view of the fishing area.
 	var camera := Camera3D.new()
 	camera.position = Vector3(0, 17, 27)
-	camera.look_at(Vector3(0, 1.0, 4.0), Vector3.UP)
 	camera.current = true
 	camera.fov = 55.0
 	add_child(camera)
+	camera.look_at(Vector3(0, 1.0, 4.0), Vector3.UP)
 
 func _build_interface() -> void:
 	var layer := CanvasLayer.new()
