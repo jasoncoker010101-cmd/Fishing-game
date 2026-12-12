@@ -29,10 +29,13 @@ docker run --rm -v "$PWD:/project" -w /project barichello/godot-ci:4.3 godot --h
 9. Board the boat near the pier, steer across the water, and return near shore to exit.
 10. Close and reopen the game and confirm progression persists.
 
-Run the deterministic fish, distinct terrain-footprint, generated-fish-mesh, and save/load checks with:
-
+## Automated tests
 ```sh
-godot --headless --path . --script res://tests/test_game_data.gd
+godot --headless --path . --script res://tests/test_game_data.gd   # database, rarity odds, fish models, save/backup/hydration, terrain
+godot --headless --path . --script res://tests/test_controls.gd    # simulated multi-touch joystick, look, buttons, blockers, release
+godot --headless --path . --script res://tests/test_game_flow.gd   # real main scene: move, camera, cast, bite, hook, reel, catch, lighting, boat
 ```
+All three run in CI before the APK export. In headless mode Godot's dummy renderer prints "Parameter m is null" messages for meshes; these are harmless there. MultiMesh scenery is skipped when headless.
 
-Server-side smoke tests do not replace checking touchscreen layout and frame rate on a physical Android device.
+## Not covered
+Simulated touch events are not a physical touchscreen. Frame rate, safe-area insets, haptics and gesture conflicts must still be checked on a real Android device.

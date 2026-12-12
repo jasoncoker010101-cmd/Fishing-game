@@ -119,6 +119,14 @@ jobs:
         run: |
           godot --headless --path . --script res://tests/test_game_data.gd
 
+      - name: Run simulated touch control tests
+        run: |
+          godot --headless --path . --script res://tests/test_controls.gd
+
+      - name: Run headless gameplay flow test
+        run: |
+          godot --headless --path . --script res://tests/test_game_flow.gd
+
       - name: Install Android build template and export debug APK
         run: |
           set -eux

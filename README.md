@@ -3,21 +3,19 @@
 A colorful, Roblox-inspired 3D fishing adventure built with Godot 4.3 for Android.
 
 ## Implemented gameplay
-- Six destinations with distinct terrain footprints, shorelines, landmarks, and biome details: Starter Island, Crystal Lake, Tropical Paradise, Frozen Arctic, Deep Sea, and Ancient Ruins.
-- Third-person character built from articulated body parts, with procedural idle, walk, cast, and reeling motion.
-- Ground, dock, building, NPC, and boat collision shapes for a walkable world.
-- A confirmed new-game flow and main menu with continue, settings, credits, and exit.
-- Third-person movement, jumping, sprinting, a follow camera, and touchscreen joystick.
-- Complete cast, bite, hook, and reeling state machine with fish resistance and line tension.
-- Twenty-two data-driven fish species across six locations, with custom generated body silhouettes and fins, rarity effects, and ten mutation variants.
-- Persistent inventory, equipped rod, bait inventory, coins, XP, level, bestiary, quests, records, and settings.
-- Rod and bait shops, fish selling, inventory locks, collection progress, location unlocks, and travel.
-- A controllable boat, day/night lighting, changing rain/fog weather, fishing events, ambient audio, music, and catch/cast cues.
-- Mobile HUD and menus that scale from desktop to Android.
-- Local JSON saving under Godot's `user://` storage.
+- Six destinations with distinct terrain footprints and landmarks: Starter Island, Crystal Lake, Tropical Paradise, Frozen Arctic, Deep Sea, Ancient Ruins. Starter Island has been checked visually in rendered screenshots; the other five were not individually reviewed after the model overhaul.
+- Third-person player using an animated CC0 character model (idle, walk, run, jump, cast and victory clips) holding a tiered fishing rod model.
+- Multi-touch controls: bottom-left joystick, right-side camera drag, and action buttons (cast/hook, reel, jump, sprint, interact, boat). Verified with simulated touch events in `tests/test_controls.gd`; not yet verified on a physical device.
+- Complete cast, bite, hook and reel state machine with line tension, cancellable bite timers and bait.
+- 22 fish species across six locations; 21 use imported CC0 fish models (tinted, with visible mutation overlays) and snow crab uses a generated mesh. Rarity weights 60/25/10/4/0.9/0.1 percent.
+- Inventory with locking and selling, bestiary, quests, XP, rods, bait, shops, NPCs, location unlocks and travel.
+- Drivable boat with acceleration, steering, shore and pier collision.
+- Time of day (morning, midday, sunset, night), clear/rain/fog/storm weather, Low/Medium/High graphics, animated translucent water with shore foam. Bloom is disabled.
+- Settings for camera sensitivity, joystick size, button size and control opacity.
+- JSON saves with atomic writes and a backup.
 
 ## Art scope
-Worlds and fish are generated at runtime from custom mesh geometry and stylized scene elements. They are not imported, hand-authored production art assets; the generated layouts now use distinct shapes and landmarks rather than repeating one island arrangement.
+Models are CC0 assets from Quaternius and Kenney; see [assets/CREDITS.md](assets/CREDITS.md). Coral and crystals are still generated primitives. Fish models are static meshes with a runtime tail wag. The character pack has no fishing clips, so casting reuses a shoot clip and the rod pose is procedural. There are no jellyfish, crab, swordfish or true pufferfish models in the packs used.
 
 ## Open the project
 1. Install Godot 4.x on a desktop computer.
