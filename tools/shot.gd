@@ -10,6 +10,7 @@ func _initialize() -> void:
 	root.add_child(main)
 	await process_frame
 	if location != "Starter Island":
+		main.state["unlocked_locations"] = main.LOCATIONS.keys()
 		main._travel_to_location(location)
 	main._start_game()
 	main.day_cycle_time = (phase - main.START_PHASE) * main.DAY_LENGTH_SECONDS
