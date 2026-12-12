@@ -26,6 +26,7 @@ const MODELS := {
 	"ruin_carp": ["fish/armored_catfish", 1.4, Color("#8fb59a"), 0.5],
 	"rune_koi": ["fish/blue_goldfish", 1.4, Color("#78b989"), 0.7],
 	"ancient_ray": ["fish/manta_ray", 2.8, Color("#78b989"), 0.4],
+	"stingray": ["fish/manta_ray", 1.8, Color("#c9b48a"), 0.55],
 	"leviathan": ["fish/whale", 4.0, Color.WHITE, 0.0],
 }
 const GLOW_MUTATIONS := ["Glowing", "Crystal", "Electric", "Rainbow", "Mythical", "Ancient", "Frozen"]
@@ -52,7 +53,45 @@ static func create(data: Dictionary, scale_factor: float = 1.0) -> Node3D:
 			if mutation_name != "None" and mutation.get("color") is Color:
 				AssetLib.apply_overlay(model, mutation["color"], 0.9 if mutation_name in GLOW_MUTATIONS else 0.0, mutation_name in ["Crystal", "Shiny", "Golden", "Frozen"])
 			return root
+	if species == "jellyfish":
+		return _create_jellyfish(data, scale_factor)
 	return _create_procedural(data, scale_factor)
+
+## Generated (not imported) bell and tentacles; no CC0 jellyfish model was available.
+static func _create_jellyfish(data: Dictionary, scale_factor: float) -> Node3D:
+	var root := Node3D.new()
+	root.name = "FishModel_jellyfish"
+	var color: Color = data.get("color", Color("#c8a6ff"))
+	var mutation: Dictionary = data.get("mutation", {})
+	if str(mutation.get("name", "None")) != "None" and mutation.get("color") is Color:
+		color = mutation["color"]
+	var mat := _material(color)
+	mat.emission_enabled = true
+	mat.emission = color
+	mat.emission_energy_multiplier = 0.6
+	mat.albedo_color.a = 0.8
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var bell := MeshInstance3D.new()
+	bell.name = "FishBody"
+	var sphere := SphereMesh.new()
+	sphere.radius = 0.4 * scale_factor
+	sphere.height = 0.6 * scale_factor
+	bell.mesh = sphere
+	bell.material_override = mat
+	root.add_child(bell)
+	for i in 8:
+		var a := TAU * float(i) / 8.0
+		var t := MeshInstance3D.new()
+		var cyl := CylinderMesh.new()
+		cyl.top_radius = 0.025 * scale_factor
+		cyl.bottom_radius = 0.01 * scale_factor
+		cyl.height = 0.7 * scale_factor
+		t.mesh = cyl
+		t.material_override = mat
+		t.position = Vector3(cos(a) * 0.22, -0.4, sin(a) * 0.22) * scale_factor
+		root.add_child(t)
+	# Orient the length axis (z) so existing swim code that yaws the body still reads naturally.
+	return root
 
 static func _create_procedural(data: Dictionary, scale_factor: float = 1.0) -> Node3D:
 	var fish := Node3D.new()
@@ -98,12 +137,27 @@ static func _create_procedural(data: Dictionary, scale_factor: float = 1.0) -> N
 			_add_puffer_spines(fish, body_color, scale_factor)
 		"ancient_ray":
 			_add_ray_wings(fish, fin_material, scale_factor)
-		"snow_crab":
+		"snow_crab", "rock_crab":
 			_add_crab_legs(fish, body_color, scale_factor)
 			_add_crab_claws(fish, fin_material, scale_factor)
 		"lantern_eel":
 			_add_lure(fish, body_color, scale_factor)
+		"swordfish":
+			_add_bill(fish, fin_material, scale_factor)
 	return fish
+
+static func _add_bill(fish: Node3D, material: StandardMaterial3D, scale_factor: float) -> void:
+	var bill := MeshInstance3D.new()
+	bill.name = "Bill"
+	var cone := CylinderMesh.new()
+	cone.top_radius = 0.0
+	cone.bottom_radius = 0.05 * scale_factor
+	cone.height = 0.9 * scale_factor
+	bill.mesh = cone
+	bill.material_override = material
+	bill.rotation_degrees = Vector3(90, 0, 0)
+	bill.position = Vector3(0, 0.02 * scale_factor, 1.0 * scale_factor)
+	fish.add_child(bill)
 
 static func _build_body_mesh(species_id: String, color: Color, scale_factor: float) -> ArrayMesh:
 	var profile: Array[Vector3] = [
@@ -122,8 +176,10 @@ static func _build_body_mesh(species_id: String, color: Color, scale_factor: flo
 			profile = _scale_profile(profile, 1.32 if species_id == "leviathan" else 1.18, 0.78, 0.83)
 		"ancient_ray":
 			profile = _scale_profile(profile, 1.0, 1.48, 0.56)
-		"snow_crab":
+		"snow_crab", "rock_crab":
 			profile = _scale_profile(profile, 0.86, 1.18, 0.8)
+		"swordfish":
+			profile = _scale_profile(profile, 1.45, 0.7, 0.8)
 		"lantern_eel":
 			profile = _scale_profile(profile, 1.32, 0.68, 0.72)
 		"minnow", "glass_minnow", "ice_minnow":

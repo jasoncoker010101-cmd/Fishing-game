@@ -21,7 +21,13 @@ static func default_state() -> Dictionary:
 		"current_location": "Starter Island",
 		"completed_quests": [],
 		"active_quests": [],
-		"records": {}
+		"records": {},
+		"stats": Progression.default_stats(),
+		"achievements": [],
+		"upgrades": {},
+		"daily": {"last_day": -1, "streak": 0},
+		"boat_paint": "Classic",
+		"owned_paints": ["Classic"]
 	}
 
 static func save_state(state: Dictionary) -> bool:

@@ -42,6 +42,38 @@ const LOCATIONS := {
 }
 
 var rng := RandomNumberGenerator.new()
+var dialogue_npc := ""
+var inv_sort := "weight"
+var inv_filter := "All"
+var menu_serial := 0
+var notify_serial := 0
+var reel_sfx_timer := 0.0
+var sfx_cache: Dictionary = {}
+var dialogue_lines_seen: Dictionary = {}
+const SORT_MODES := ["weight", "value", "rarity", "name"]
+const FILTER_MODES := ["All", "Unlocked", "Locked", "Mutated", "Common", "Uncommon", "Rare", "Epic", "Legendary", "Mythical"]
+const MENU_TITLES := {"inventory": "Inventory", "bestiary": "Bestiary", "quests": "Quests", "equipment": "Equipment", "bait": "Bait Shop",
+	"fishshop": "Fish Buyer", "map": "World Map", "settings": "Settings", "pause": "Paused", "shop": "Shop", "upgrades": "Special Items",
+	"boatshop": "Boat Shop", "achievements": "Achievements", "daily": "Daily Reward", "credits": "Credits", "dialogue": "Talk"}
+const NPCS := {
+	"fishing": {"name": "Fish Buyer", "action": "Sell fish", "menu": "fishshop", "lines": [
+		"Fresh catch? I pay by weight and by how strange the fish looks.",
+		"Lock your favourites in the inventory so they never get sold by accident.",
+		"Mutated fish fetch a much better price. Golden ones are my favourite."]},
+	"equipment": {"name": "Rod Smith", "action": "Browse rods", "menu": "equipment", "lines": [
+		"A better rod casts farther, resists tension and finds rarer fish.",
+		"Strength matters on the deep water. Do not bring a starter rod to Deep Sea.",
+		"I also sell special items. Ask at the Shop button any time."]},
+	"bait": {"name": "Bait Keeper", "action": "Buy bait", "menu": "bait", "lines": [
+		"Match your bait to the fish. Worms for the shallows, glow bait for the deep.",
+		"Better bait means faster bites. Rare lures are worth every coin.",
+		"Night fishing on Crystal Lake can bring up something special."]},
+	"quest": {"name": "Quest Captain", "action": "View quests", "menu": "quests", "lines": [
+		"Finish quests for coins and experience. Rare fish pay the best.",
+		"Levels unlock new worlds. Check the map when you level up.",
+		"Come back every day. The daily reward grows with your streak."]},
+}
+
 var state: Dictionary
 var settings: Dictionary
 var player: CharacterBody3D
@@ -143,6 +175,7 @@ func _ready() -> void:
 	state = SaveManager.load_state()
 	settings = SaveManager.load_settings()
 	_normalize_state()
+	Progression.ensure_state(state)
 	_select_available_bait()
 	var saved_location := str(state.get("current_location","Starter Island"))
 	if not state["unlocked_locations"].has(saved_location):
@@ -178,6 +211,8 @@ func _hydrate_fish_entry(entry: Dictionary) -> void:
 			parts.resize(parts.size() - 2)
 		species = "_".join(parts)
 	entry["species"] = species
+	if not entry.has("locked"):
+		entry["locked"] = false
 	for template in FishDatabase.FISH:
 		if template["id"] == species:
 			entry["color"] = template["color"]
@@ -301,9 +336,9 @@ func _build_world(location_name: String) -> void:
 func _location_style(location: String) -> Dictionary:
 	var styles := {
 		"Starter Island": {"water":Color("#168aaa"),"land":Color("#58a85d"),"sand":Color("#dabd78"),"rock":Color("#858b79"),"accent":Color("#97f4f3"),"sky":Color("#527dad"),"horizon":Color("#b7d5dd"),"ground":Color("#86a76f"),"radius":23.5},
-		"Crystal Lake": {"water":Color("#257da6"),"land":Color("#4b9e91"),"sand":Color("#b6d6c6"),"rock":Color("#597f8d"),"accent":Color("#76efff"),"sky":Color("#596fa4"),"horizon":Color("#bddfe7"),"ground":Color("#6b9385"),"radius":27.0},
+		"Crystal Lake": {"water":Color("#257da6"),"land":Color("#5f9a86"),"sand":Color("#b6d6c6"),"rock":Color("#597f8d"),"accent":Color("#76efff"),"sky":Color("#596fa4"),"horizon":Color("#bddfe7"),"ground":Color("#6d8c7c"),"radius":27.0},
 		"Tropical Paradise": {"water":Color("#12b9bc"),"land":Color("#65b85c"),"sand":Color("#ffe09a"),"rock":Color("#9c8060"),"accent":Color("#ff73b7"),"sky":Color("#4e9dbd"),"horizon":Color("#c1edf0"),"ground":Color("#a3c176"),"radius":25.5},
-		"Frozen Arctic": {"water":Color("#39779a"),"land":Color("#d7eef1"),"sand":Color("#b7dce5"),"rock":Color("#7d9ca5"),"accent":Color("#d4ffff"),"sky":Color("#567b9b"),"horizon":Color("#c7e4ea"),"ground":Color("#b5d1d2"),"radius":25.0},
+		"Frozen Arctic": {"water":Color("#39779a"),"land":Color("#b4cdd6"),"sand":Color("#9bbac6"),"rock":Color("#7d9ca5"),"accent":Color("#d4ffff"),"sky":Color("#567b9b"),"horizon":Color("#c7e4ea"),"ground":Color("#8fa9b3"),"radius":25.0},
 		"Deep Sea": {"water":Color("#123c6c"),"land":Color("#506576"),"sand":Color("#74828a"),"rock":Color("#374f69"),"accent":Color("#5eeaff"),"sky":Color("#263853"),"horizon":Color("#758aa5"),"ground":Color("#607383"),"radius":21.5},
 		"Ancient Ruins": {"water":Color("#276d78"),"land":Color("#707a4a"),"sand":Color("#b6a275"),"rock":Color("#827967"),"accent":Color("#8df0bc"),"sky":Color("#596e71"),"horizon":Color("#b1c2a9"),"ground":Color("#91916c"),"radius":27.5}
 	}
@@ -508,7 +543,7 @@ func _build_region_landmarks(location: String, style: Dictionary) -> void:
 			_build_archway(Vector3(0, 0, -18), 14, 8, Color("#bfe6f2"))
 			_place_model("env/log_stack", Vector3(-6, 0, 6), 2.5, "max", true)
 		"Deep Sea":
-			_place_model("env/sawmill", Vector3(-10, 0, 2), 9.0, "width", true)
+			_place_model("env/sawmill", Vector3(-13, 0, 10), 9.0, "width", true)
 			_build_archway(Vector3(0, 0, -12), 12, 7, style["rock"])
 		"Ancient Ruins":
 			_build_archway(Vector3(0, 0, -10), 14, 7, style["rock"])
@@ -914,7 +949,8 @@ func _build_ui() -> void:
 	level_label = _label("Level 1", 21, Color("#ffffff"))
 	top_box.add_child(level_label)
 	xp_bar = ProgressBar.new()
-	xp_bar.custom_minimum_size = Vector2(145, 24)
+	xp_bar.custom_minimum_size = Vector2(120, 24)
+	xp_bar.show_percentage = false
 	xp_bar.min_value = 0
 	xp_bar.max_value = 100
 	top_box.add_child(xp_bar)
@@ -945,10 +981,10 @@ func _build_ui() -> void:
 
 	var menu_row := HBoxContainer.new()
 	menu_row.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	menu_row.position = Vector2(-430, 18)
+	menu_row.position = Vector2(-520, 18)
 	menu_row.add_theme_constant_override("separation", 8)
 	hud.add_child(menu_row)
-	for item in [["Inventory","inventory"],["Bestiary","bestiary"],["Quests","quests"],["Map","map"],["Pause","pause"]]:
+	for item in [["Shop","shop"],["Inventory","inventory"],["Bestiary","bestiary"],["Quests","quests"],["Map","map"],["Pause","pause"]]:
 		var button := _round_button(item[0], Color("#ffffff"), Vector2(78, 48))
 		button.add_theme_font_size_override("font_size", 14)
 		button.pressed.connect(func(): _open_menu(item[1]))
@@ -1001,8 +1037,10 @@ func _build_ui() -> void:
 	add_child(menu_layer)
 	menu_panel = PanelContainer.new()
 	menu_panel.set_anchors_preset(Control.PRESET_CENTER)
-	menu_panel.position = Vector2(-280, -310)
-	menu_panel.size = Vector2(560, 620)
+	menu_panel.offset_left = -280
+	menu_panel.offset_right = 280
+	menu_panel.offset_top = -250
+	menu_panel.offset_bottom = 300
 	menu_panel.add_theme_stylebox_override("panel", _panel_style(Color("#153646f2")))
 	menu_panel.visible = false
 	menu_layer.add_child(menu_panel)
@@ -1070,7 +1108,7 @@ func _build_main_menu() -> void:
 	content.add_child(settings_button)
 	var credits_button := _round_button("CREDITS", Color("#d4c7f5"), Vector2(300,48))
 	credits_button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	credits_button.pressed.connect(func(): main_menu_status.text = "Made for quiet mornings and big catches.")
+	credits_button.pressed.connect(func(): _open_menu("credits"))
 	content.add_child(credits_button)
 	var exit_button := _round_button("EXIT", Color("#ffb6a6"), Vector2(300,48))
 	exit_button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
@@ -1169,12 +1207,17 @@ func _start_game() -> void:
 	menu_open = false
 	_set_status("Welcome to %s! Find the dock and cast." % current_location)
 	_show_notification("Welcome back, Angler!", 2.0)
+	if Progression.daily_status(state, _today())["claimable"]:
+		get_tree().create_timer(2.4).timeout.connect(func():
+			if game_started and not menu_open:
+				_show_notification("Daily reward ready. Open Shop > Daily Reward.", 3.5))
 
 func _request_new_game() -> void:
 	reset_dialog.popup_centered()
 
 func _reset_progress() -> void:
 	state = SaveManager.default_state()
+	Progression.ensure_state(state)
 	selected_bait = "Worm"
 	cast_bait = ""
 	_setup_quests()
@@ -1212,8 +1255,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if menu_open:
 		if event.physical_keycode == KEY_ESCAPE:
-			menu_panel.visible = false
-			menu_open = false
+			_close_menu()
 		return
 	match event.physical_keycode:
 		KEY_F: _on_cast_pressed()
@@ -1223,6 +1265,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_J: _open_menu("bestiary")
 		KEY_Q: _open_menu("quests")
 		KEY_M: _open_menu("map")
+		KEY_H: _open_menu("shop")
+		KEY_N: _open_menu("achievements")
 		KEY_ESCAPE: _open_menu("pause")
 		KEY_SPACE: jump_requested = true
 
@@ -1354,7 +1398,7 @@ func _apply_weather() -> void:
 		rain_particles.initial_velocity_max = 20.0
 		var drop := BoxMesh.new()
 		drop.size = Vector3(0.025,0.22,0.025)
-		rain_particles.draw_pass_1 = drop
+		rain_particles.mesh = drop
 		world_root.add_child(rain_particles)
 
 func _update_visible_fish(delta: float) -> void:
@@ -1400,13 +1444,11 @@ func _on_interact() -> void:
 	if fishing_state == "bite":
 		_on_cast_pressed()
 		return
-	match shop_nearby:
-		"fishing": _open_menu("fishshop")
-		"equipment": _open_menu("equipment")
-		"bait": _open_menu("bait")
-		"quest": _open_menu("quests")
-		"boat": _toggle_boat()
-		_: pass
+	if shop_nearby == "boat":
+		_toggle_boat()
+	elif NPCS.has(shop_nearby):
+		dialogue_npc = shop_nearby
+		_open_menu("dialogue")
 
 func _spawn_boat() -> void:
 	if is_instance_valid(boat):
@@ -1421,6 +1463,9 @@ func _spawn_boat() -> void:
 		visual.name = "BoatModel"
 		visual.rotation.y = BOAT_MODEL_YAW
 		boat.add_child(visual)
+		var paint: String = str(state.get("boat_paint", "Classic"))
+		if paint != "Classic" and Progression.BOAT_PAINTS.has(paint):
+			AssetLib.recolor(visual, Progression.BOAT_PAINTS[paint]["color"], 0.65)
 	world_root.add_child(boat)
 	boat_speed = 0.0
 
@@ -1447,6 +1492,9 @@ func _toggle_boat() -> void:
 		_show_notification("The boat is moored beside the pier.", 2.2)
 		return
 	is_boating = true
+	Progression.ensure_state(state)
+	state["stats"]["boat_trips"] = int(state["stats"]["boat_trips"]) + 1
+	_check_achievements()
 	boat_speed = 0.0
 	player.velocity = Vector3.ZERO
 	player.global_position = boat.position + Vector3(0, 1.4, 0)
@@ -1454,7 +1502,8 @@ func _toggle_boat() -> void:
 
 func _update_boating(delta: float, input_vector: Vector2) -> void:
 	var throttle := -input_vector.y
-	var target := throttle * BOAT_MAX_SPEED
+	var top_speed := BOAT_MAX_SPEED * Progression.effect(state, "boat")
+	var target := throttle * top_speed
 	if throttle < 0.0:
 		target *= 0.4
 	boat_speed = move_toward(boat_speed, target, (5.0 if absf(target) > absf(boat_speed) else 7.0) * delta)
@@ -1470,7 +1519,7 @@ func _update_boating(delta: float, input_vector: Vector2) -> void:
 		boat.position.z = clampf(next.z, -95.0, 95.0)
 	boat.position.y = SEA_LEVEL - 0.1 + sin(water_time * 1.6) * 0.05
 	boat.rotation.y = boat_heading
-	boat.rotation.z = sin(water_time * 1.3) * 0.02 - input_vector.x * 0.06 * clampf(boat_speed / BOAT_MAX_SPEED, 0.0, 1.0)
+	boat.rotation.z = sin(water_time * 1.3) * 0.02 - input_vector.x * 0.06 * clampf(boat_speed / top_speed, 0.0, 1.0)
 	player.global_position = boat.position + Vector3(0, 1.4, 0)
 	player.velocity = Vector3.ZERO
 	player.rotation.y = boat_heading
@@ -1495,8 +1544,10 @@ func _on_cast_pressed() -> void:
 				selected_bait = ""
 		_set_status("Line is in the water...")
 		cast_token += 1
+		Progression.ensure_state(state)
+		state["stats"]["casts"] = int(state["stats"]["casts"]) + 1
 		_play_player_anim("Shoot_OneHanded", 1.0, 0.9)
-		_play_sfx(380.0,0.2)
+		_play_named("splash")
 		_spawn_bobber()
 		_wait_for_bite()
 	elif fishing_state == "bite":
@@ -1522,11 +1573,12 @@ func _wait_for_bite() -> void:
 	var weather_factor := 0.75 if current_weather == "Rain" else 1.0
 	var event_factor := 0.75 if active_event == "Calm Waters" else 1.0
 	var token := cast_token
-	await get_tree().create_timer(rng.randf_range(2.0, 5.0) * (1.0 - RODS[state["equipped_rod"]]["luck"] - bait_luck) * weather_factor * event_factor).timeout
+	var bite_wait: float = rng.randf_range(2.0, 5.0) * maxf(0.25, 1.0 - float(RODS[state["equipped_rod"]]["luck"]) - bait_luck) * weather_factor * event_factor * Progression.effect(state, "bite")
+	await get_tree().create_timer(bite_wait).timeout
 	if fishing_state != "waiting" or token != cast_token:
 		return
 	fishing_state = "bite"
-	_play_sfx(720.0,0.24)
+	_play_named("bite")
 	cast_button.disabled = false
 	cast_button.text = "HOOK!"
 	bite_label.text = "BITE! TAP HOOK!"
@@ -1599,7 +1651,11 @@ func _process_reeling(delta: float) -> void:
 	if reel_pressed:
 		reel_idle_time = 0.0
 		reel_progress += float(rod["speed"]) * (0.30 - difficulty * 0.08) * delta
-		line_tension += (0.05 + difficulty * 0.05 + maxf(0.0,fish_pull) * 0.12) * delta
+		line_tension += (0.05 + difficulty * 0.05 + maxf(0.0,fish_pull) * 0.12) * Progression.effect(state, "tension") * delta
+		reel_sfx_timer -= delta
+		if reel_sfx_timer <= 0.0:
+			reel_sfx_timer = 0.45
+			_play_named("reel")
 	else:
 		reel_idle_time += delta
 		reel_progress -= difficulty * 0.018 * delta
@@ -1628,11 +1684,11 @@ func _reeling_result(success: bool, reason: String) -> void:
 	cast_button.text = "CAST"
 	_remove_bobber()
 	if success:
-		_play_sfx(880.0,0.4)
+		_play_named("catch")
 		_play_player_anim("Victory", 1.0, 1.6)
 		_catch_fish(current_fish)
 	else:
-		_play_sfx(180.0,0.25)
+		_play_named("fail")
 		_set_status(reason)
 		_show_notification(reason, 2.2)
 
@@ -1662,9 +1718,11 @@ func _catch_fish(fish: Dictionary) -> void:
 	if fish["rarity"] != "Common":
 		xp_gain += {"Uncommon":15,"Rare":30,"Epic":60,"Legendary":120,"Mythical":300}[fish["rarity"]]
 	_add_xp(xp_gain)
+	Progression.record_catch(state, fish)
 	_update_quest_progress("catch", 1, fish)
 	_update_quest_progress("rarity", 1, fish)
 	_update_quest_progress("weight", float(fish["weight"]), fish)
+	_check_achievements()
 	_update_hud()
 	SaveManager.save_state(state)
 	_show_catch(entry)
@@ -1732,20 +1790,31 @@ func _complete_quest(quest: Dictionary) -> void:
 	_add_xp(int(template["reward_xp"]))
 	state["completed_quests"].append(template["id"])
 	state["active_quests"].erase(quest)
-	_play_sfx(990.0,0.38)
+	_play_named("catch")
 	_show_notification("Quest complete: " + template["title"], 4.0)
 	SaveManager.save_state(state)
 
 func _open_menu(which: String) -> void:
 	menu_open = true
+	menu_serial += 1
+	var serial := menu_serial
 	if not game_started:
 		main_menu_panel.visible = false
 	menu_panel.visible = true
 	for child in menu_list.get_children():
 		child.queue_free()
 	await get_tree().process_frame
-	menu_title.text = which.capitalize()
+	if serial != menu_serial or not menu_open:
+		return  # a newer menu request (or a close) superseded this one
+	menu_title.text = str(MENU_TITLES.get(which, which.capitalize()))
 	match which:
+		"shop": _fill_shop()
+		"upgrades": _fill_upgrades()
+		"boatshop": _fill_boat_shop()
+		"achievements": _fill_achievements()
+		"daily": _fill_daily()
+		"credits": _fill_credits()
+		"dialogue": _fill_dialogue()
 		"inventory": _fill_inventory()
 		"bestiary": _fill_bestiary()
 		"quests": _fill_quests()
@@ -1757,6 +1826,7 @@ func _open_menu(which: String) -> void:
 		"pause": _fill_pause()
 
 func _close_menu() -> void:
+	menu_serial += 1
 	menu_panel.visible = false
 	menu_open = false
 	if not game_started:
@@ -1768,16 +1838,33 @@ func _close_menu() -> void:
 
 func _fill_inventory() -> void:
 	_add_menu_text("Inventory %d/%d" % [state["inventory"].size(), state["inventory_capacity"]])
+	var controls_row := HBoxContainer.new()
+	controls_row.add_theme_constant_override("separation", 8)
+	var sort_button := _small_button("Sort: " + inv_sort.capitalize())
+	sort_button.pressed.connect(func():
+		inv_sort = SORT_MODES[(SORT_MODES.find(inv_sort) + 1) % SORT_MODES.size()]
+		_open_menu("inventory"))
+	controls_row.add_child(sort_button)
+	var filter_button := _small_button("Filter: " + inv_filter)
+	filter_button.pressed.connect(func():
+		inv_filter = FILTER_MODES[(FILTER_MODES.find(inv_filter) + 1) % FILTER_MODES.size()]
+		_open_menu("inventory"))
+	controls_row.add_child(filter_button)
+	menu_list.add_child(controls_row)
 	if state["inventory"].is_empty():
 		_add_menu_text("No fish yet. Cast from the dock!")
 		return
-	var sorted: Array = state["inventory"].duplicate()
-	sorted.sort_custom(func(a,b): return float(a["weight"]) > float(b["weight"]))
-	for fish in sorted:
+	var shown: Array = Progression.filter_sort(state["inventory"], inv_sort, inv_filter)
+	if shown.is_empty():
+		_add_menu_text("No fish match this filter.")
+	for fish in shown:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 8)
-		var label := _label("%s • %.2f kg • %s • %d coins" % [fish["name"],fish["weight"],fish["rarity"],fish["value"]], 16, Color.WHITE)
+		var mutation_name := str(fish["mutation"]["name"])
+		var title := "%s%s • %.2f kg • %s • %d coins" % [fish["name"], "" if mutation_name == "None" else " (" + mutation_name + ")", fish["weight"], fish["rarity"], fish["value"]]
+		var label := _label(title, 16, FishDatabase.RARITIES[fish["rarity"]]["color"].lightened(0.35))
 		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		row.add_child(label)
 		var lock_button := _small_button("Locked" if fish["locked"] else "Lock")
 		lock_button.pressed.connect(func(): fish["locked"] = not fish["locked"]; _open_menu("inventory"))
@@ -1797,8 +1884,10 @@ func _sell_fish(fish: Dictionary) -> void:
 	var sale := int(fish["value"])
 	state["coins"] = int(state["coins"]) + sale
 	state["inventory"].erase(fish)
-	_play_sfx(620.0,0.14)
+	_play_named("coin")
+	Progression.record_sale(state, sale)
 	_update_quest_progress("sell", float(sale), {})
+	_check_achievements()
 	_update_hud()
 	SaveManager.save_state(state)
 	_open_menu("inventory")
@@ -1811,8 +1900,10 @@ func _sell_all() -> void:
 			state["inventory"].erase(fish)
 	state["coins"] = int(state["coins"]) + total
 	if total > 0:
-		_play_sfx(620.0,0.2)
+		_play_named("coin")
+	Progression.record_sale(state, total)
 	_update_quest_progress("sell", float(total), {})
+	_check_achievements()
 	_update_hud()
 	SaveManager.save_state(state)
 	_open_menu("inventory")
@@ -1861,7 +1952,7 @@ func _buy_or_equip_rod(rod_name: String) -> void:
 		state["coins"] = int(state["coins"]) - price
 		state["owned_rods"].append(rod_name)
 		state["equipped_rod"] = rod_name
-		_play_sfx(540.0,0.18)
+		_play_named("coin")
 	_update_rod_model()
 	_update_hud()
 	SaveManager.save_state(state)
@@ -1909,7 +2000,7 @@ func _buy_bait(bait_name: String) -> void:
 	state["coins"] = int(state["coins"]) - price
 	state["baits"][bait_name] = int(state["baits"].get(bait_name,0)) + 1
 	selected_bait = bait_name
-	_play_sfx(540.0,0.12)
+	_play_named("coin")
 	_update_hud()
 	SaveManager.save_state(state)
 	_open_menu("bait")
@@ -2001,6 +2092,8 @@ func _travel_to_location(location: String) -> void:
 	player.velocity = Vector3.ZERO
 	current_location = location
 	state["current_location"] = location
+	Progression.record_visit(state, location)
+	_check_achievements()
 	active_event = ""
 	weather_timer = 0.0
 	_apply_weather()
@@ -2024,6 +2117,10 @@ func _fill_pause() -> void:
 	var settings_button := _round_button("Settings",Color("#ffffff"),Vector2(260,48))
 	settings_button.pressed.connect(func(): _open_menu("settings"))
 	menu_list.add_child(settings_button)
+	for entry in [["Achievements", "achievements"], ["Daily Reward", "daily"], ["Credits", "credits"]]:
+		var b := _round_button(entry[0], Color("#d4c7f5"), Vector2(260, 48))
+		b.pressed.connect(func(): _open_menu(entry[1]))
+		menu_list.add_child(b)
 
 func _fill_settings() -> void:
 	_add_menu_text("Music, sound, camera, and graphics settings")
@@ -2105,12 +2202,153 @@ func _setting_row(label_text: String, control: Control) -> HBoxContainer:
 	row.add_child(control)
 	return row
 
+func _today() -> int:
+	return int(floor(Time.get_unix_time_from_system() / 86400.0))
+
+func _check_achievements() -> void:
+	for a in Progression.check_achievements(state):
+		_show_notification("Achievement: %s (+%d coins)" % [a["title"], a["reward"]], 3.5)
+		_play_named("catch")
+	_update_hud()
+
+func _play_named(sfx_name: String) -> void:
+	var path := "res://assets/audio/%s.wav" % sfx_name
+	if not sfx_cache.has(sfx_name):
+		sfx_cache[sfx_name] = load(path) if ResourceLoader.exists(path) else null
+	var stream: AudioStream = sfx_cache[sfx_name]
+	if stream == null:
+		_play_sfx(520.0, 0.14)  # fall back to the generated tone
+		return
+	var p := AudioStreamPlayer.new()
+	p.stream = stream
+	p.volume_db = linear_to_db(maxf(0.001, float(settings.get("sfx_volume", 0.8)) * 0.6))
+	add_child(p)
+	p.finished.connect(p.queue_free)
+	p.play()
+
+func _fill_shop() -> void:
+	_add_menu_text("Coins: %d" % int(state["coins"]))
+	for entry in [["Sell Fish", "fishshop"], ["Rods", "equipment"], ["Bait", "bait"], ["Special Items", "upgrades"], ["Boat Shop", "boatshop"], ["Daily Reward", "daily"], ["Achievements", "achievements"]]:
+		var b := _round_button(entry[0], Color("#ffd36e"), Vector2(300, 46))
+		b.pressed.connect(func(): _open_menu(entry[1]))
+		menu_list.add_child(b)
+
+func _fill_upgrades() -> void:
+	_add_menu_text("Permanent upgrades. Coins: %d" % int(state["coins"]))
+	for u_name in Progression.UPGRADES:
+		var u: Dictionary = Progression.UPGRADES[u_name]
+		var lvl := Progression.upgrade_level(state, u_name)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		var label := _label("%s  Lv %d/%d\n%s" % [u_name, lvl, u["max"], u["desc"]], 16, Color.WHITE)
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(label)
+		var maxed := lvl >= int(u["max"])
+		var buy := _small_button("Max" if maxed else "%d coins" % Progression.upgrade_price(state, u_name))
+		buy.disabled = maxed
+		buy.pressed.connect(func():
+			var result := Progression.buy_upgrade(state, u_name)
+			if result != "":
+				_show_notification(result, 2.0)
+			else:
+				_play_named("coin")
+				SaveManager.save_state(state)
+				_update_hud()
+			_open_menu("upgrades"))
+		row.add_child(buy)
+		menu_list.add_child(row)
+
+func _fill_boat_shop() -> void:
+	_add_menu_text("Boat paint. Engine upgrades are under Special Items. Coins: %d" % int(state["coins"]))
+	for paint in Progression.BOAT_PAINTS:
+		var owned: bool = state["owned_paints"].has(paint)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		var label := _label(paint, 17, Progression.BOAT_PAINTS[paint]["color"])
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(label)
+		var in_use: bool = state["boat_paint"] == paint
+		var button := _small_button("In use" if in_use else ("Apply" if owned else "%d coins" % Progression.BOAT_PAINTS[paint]["price"]))
+		button.disabled = in_use
+		button.pressed.connect(func():
+			var result := Progression.buy_paint(state, paint)
+			if result != "":
+				_show_notification(result, 2.0)
+			else:
+				_play_named("coin")
+				SaveManager.save_state(state)
+				_update_hud()
+				if not is_boating and is_instance_valid(boat):
+					_spawn_boat()
+				else:
+					_show_notification("Paint applies when you dock.", 2.5)
+			_open_menu("boatshop"))
+		row.add_child(button)
+		menu_list.add_child(row)
+
+func _fill_achievements() -> void:
+	var done: int = state["achievements"].size()
+	_add_menu_text("Unlocked %d/%d" % [done, Progression.ACHIEVEMENTS.size()])
+	for a in Progression.ACHIEVEMENTS:
+		var got: bool = state["achievements"].has(a["id"])
+		var progress := minf(Progression.stat_value(state, str(a["stat"])), float(a["goal"]))
+		var text := "%s %s\n%s  (%s/%s)  Reward %d coins" % ["[x]" if got else "[ ]", a["title"], a["desc"], str(snappedf(progress, 0.1)).trim_suffix(".0"), str(a["goal"]), a["reward"]]
+		menu_list.add_child(_label(text, 16, Color("#a8f0b8") if got else Color.WHITE))
+
+func _fill_daily() -> void:
+	var status := Progression.daily_status(state, _today())
+	_add_menu_text("Current streak: %d day(s)" % int(status["streak"]))
+	var upcoming: int = int(status["next_streak"])
+	var reward: Dictionary = Progression.DAILY_REWARDS[(upcoming - 1) % Progression.DAILY_REWARDS.size()]
+	_add_menu_text("%s reward: %d coins%s" % ["Today's" if status["claimable"] else "Next", reward["coins"], (" + 1 " + reward["bait"]) if reward["bait"] != "" else ""])
+	var claim := _round_button("Claim" if status["claimable"] else "Come back tomorrow", Color("#ffd36e"), Vector2(260, 48))
+	claim.disabled = not status["claimable"]
+	claim.pressed.connect(func():
+		var got := Progression.claim_daily(state, _today())
+		if not got.is_empty():
+			_play_named("coin")
+			_show_notification("Daily reward: %d coins (streak %d)" % [got["coins"], got["streak"]], 3.0)
+			_select_available_bait()
+			SaveManager.save_state(state)
+			_update_hud()
+		_open_menu("daily"))
+	menu_list.add_child(claim)
+
+func _fill_credits() -> void:
+	for line in [
+		"Tidebound",
+		"Built with Godot 4.3.",
+		"3D models (CC0 / public domain):",
+		"  Quaternius: Cute Fish, Animated Fish, Ultimate Animated Character, Pirate Kit, Ultimate Modular Ruins",
+		"  Kenney: Nature Kit, Watercraft Kit",
+		"Sound effects are synthesised for this project (CC0).",
+		"Coral, crystals and the jellyfish are generated meshes.",
+		"Full list: assets/CREDITS.md in the repository."]:
+		var l := _label(line, 16, Color.WHITE)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		menu_list.add_child(l)
+
+func _fill_dialogue() -> void:
+	if not NPCS.has(dialogue_npc):
+		_add_menu_text("Nobody is here.")
+		return
+	var npc: Dictionary = NPCS[dialogue_npc]
+	var idx := int(dialogue_lines_seen.get(dialogue_npc, 0))
+	dialogue_lines_seen[dialogue_npc] = idx + 1
+	menu_title.text = npc["name"]
+	var line := _label("\"%s\"" % npc["lines"][idx % npc["lines"].size()], 19, Color("#fff4cf"))
+	line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	menu_list.add_child(line)
+	var action := _round_button(npc["action"], Color("#ffd36e"), Vector2(260, 48))
+	action.pressed.connect(func(): _open_menu(npc["menu"]))
+	menu_list.add_child(action)
+
 func _update_hud() -> void:
 	if not is_instance_valid(coins_label):
 		return
 	coins_label.text = "%d coins" % int(state["coins"])
-	level_label.text = "Level %d" % int(state["level"])
 	var needed := 100 + int(state["level"]) * 80
+	level_label.text = "Level %d  (%d/%d XP)" % [int(state["level"]), int(state["xp"]), needed]
 	xp_bar.max_value = needed
 	xp_bar.value = int(state["xp"])
 
@@ -2131,7 +2369,11 @@ func _apply_settings() -> void:
 func _show_notification(text: String, duration: float) -> void:
 	notification_label.text = text
 	notification_label.visible = true
-	get_tree().create_timer(duration).timeout.connect(func(): notification_label.visible = false)
+	notify_serial += 1
+	var mine := notify_serial
+	get_tree().create_timer(duration).timeout.connect(func():
+		if mine == notify_serial and is_instance_valid(notification_label):
+			notification_label.visible = false)
 
 func _set_status(text: String) -> void:
 	if status_label:

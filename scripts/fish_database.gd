@@ -33,6 +33,10 @@ const FISH := [
 	{"id":"rune_koi","name":"Runestone Koi","rarity":"Epic","min_weight":3.0,"max_weight":18.0,"base_value":360,"difficulty":0.85,"bait":"Golden Bait","location":"Ancient Ruins","bite_time":5.5,"color":Color("#ddb873"),"description":"An old guardian of the sunken temple."},
 	{"id":"ancient_ray","name":"Ancient Ray","rarity":"Legendary","min_weight":8.0,"max_weight":40.0,"base_value":850,"difficulty":0.92,"bait":"Rare Lure","location":"Ancient Ruins","bite_time":6.5,"color":Color("#8fc5a6"),"description":"An ancient ray carved with glowing runes."},
 	{"id":"leviathan","name":"Abyssal Leviathan","rarity":"Mythical","min_weight":25.0,"max_weight":120.0,"base_value":2500,"difficulty":0.97,"bait":"Rare Lure","location":"Deep Sea","bite_time":8.0,"color":Color("#ff68d5"),"description":"A titanic mystery from the deepest trench."},
+	{"id":"stingray","name":"Sand Stingray","rarity":"Rare","min_weight":3.0,"max_weight":22.0,"base_value":150,"difficulty":0.74,"bait":"Shrimp","location":"Tropical Paradise","bite_time":4.8,"color":Color("#c9b48a"),"description":"A flat, gliding ray that haunts the shallow sand."},
+	{"id":"rock_crab","name":"Rock Crab","rarity":"Uncommon","min_weight":0.4,"max_weight":3.5,"base_value":40,"difficulty":0.58,"bait":"Shrimp","location":"Tropical Paradise","bite_time":3.8,"color":Color("#d9674a"),"description":"A stubborn shore crab with powerful claws."},
+	{"id":"jellyfish","name":"Moon Jelly","rarity":"Rare","min_weight":0.3,"max_weight":4.0,"base_value":160,"difficulty":0.72,"bait":"Glow Bait","location":"Deep Sea","bite_time":5.0,"color":Color("#c8a6ff"),"description":"A drifting bell that glows softly in the dark water."},
+	{"id":"swordfish","name":"Swordfish","rarity":"Epic","min_weight":20.0,"max_weight":90.0,"base_value":520,"difficulty":0.9,"bait":"Minnow","location":"Deep Sea","bite_time":6.4,"color":Color("#5d7fae"),"description":"A fast open-water hunter with a long bill."},
 ]
 
 const MUTATIONS := [
@@ -83,7 +87,13 @@ static func roll_fish_for_location(rng: RandomNumberGenerator, location: String)
 			rarity = tier
 			break
 	if not allowed_rarities.has(rarity):
-		rarity = allowed_rarities[rng.randi_range(0, allowed_rarities.size() - 1)]
+		# Fall back to the nearest lower rarity this location offers so the
+		# overall odds are not skewed towards rarer fish.
+		var order := ["Common", "Uncommon", "Rare", "Epic", "Legendary", "Mythical"]
+		var idx := order.find(rarity)
+		while idx > 0 and not allowed_rarities.has(order[idx]):
+			idx -= 1
+		rarity = order[idx] if allowed_rarities.has(order[idx]) else allowed_rarities[0]
 	var rarity_pool: Array = pool.filter(func(f): return f["rarity"] == rarity)
 	var result: Dictionary = rarity_pool[rng.randi_range(0, rarity_pool.size() - 1)].duplicate(true)
 	result["weight"] = snapped(rng.randf_range(float(result["min_weight"]), float(result["max_weight"])), 0.01)
