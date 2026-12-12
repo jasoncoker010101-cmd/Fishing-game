@@ -1,7 +1,60 @@
 class_name FishModel
 extends Node3D
 
+## species -> [model under assets/models, body length in metres at scale 1.0, tint colour, tint amount]
+## Models are CC0 Quaternius (Cute Fish / Animated Fish packs). No true crab, jellyfish,
+## swordfish or pufferfish models were available, so those species reuse the closest
+## model (cowfish for puffer) or fall back to the generated procedural mesh (snow_crab).
+const MODELS := {
+	"minnow": ["fish/fish1", 0.9, Color.WHITE, 0.0],
+	"bluegill": ["fish/blue_tang", 1.0, Color.WHITE, 0.0],
+	"carp": ["fish/armored_catfish", 1.3, Color.WHITE, 0.0],
+	"perch": ["fish/fish3", 1.0, Color.WHITE, 0.0],
+	"trout": ["fish/cardinal_fish", 1.2, Color("#e58b8b"), 0.25],
+	"puffer": ["fish/cowfish", 1.0, Color.WHITE, 0.0],
+	"parrotfish": ["fish/flower_horn", 1.2, Color("#f27c9c"), 0.5],
+	"reef_shark": ["fish/shark", 2.6, Color.WHITE, 0.0],
+	"glass_minnow": ["fish/fish1", 0.9, Color("#bff7f3"), 0.6],
+	"prism_perch": ["fish/butterfly_fish", 1.0, Color.WHITE, 0.0],
+	"crystal_bass": ["fish/fish2", 1.3, Color("#78e4ff"), 0.45],
+	"koi": ["fish/blue_goldfish", 1.3, Color("#ffd34e"), 0.8],
+	"frostfin": ["fish/betta", 1.3, Color("#a8efff"), 0.6],
+	"ice_minnow": ["fish/fish1", 0.9, Color("#c6f4ff"), 0.6],
+	"moonfin": ["fish/fish2", 1.2, Color("#d8dcff"), 0.6],
+	"lantern_eel": ["fish/anglerfish", 1.4, Color.WHITE, 0.0],
+	"abyss_tuna": ["fish/goblin_shark", 1.8, Color("#5a6f9a"), 0.5],
+	"ruin_carp": ["fish/armored_catfish", 1.4, Color("#8fb59a"), 0.5],
+	"rune_koi": ["fish/blue_goldfish", 1.4, Color("#78b989"), 0.7],
+	"ancient_ray": ["fish/manta_ray", 2.8, Color("#78b989"), 0.4],
+	"leviathan": ["fish/whale", 4.0, Color.WHITE, 0.0],
+}
+const GLOW_MUTATIONS := ["Glowing", "Crystal", "Electric", "Rainbow", "Mythical", "Ancient", "Frozen"]
+
+static func species_of(data: Dictionary) -> String:
+	return str(data.get("species", data.get("id", "")))
+
+static func has_model(species: String) -> bool:
+	return MODELS.has(species) and AssetLib.exists(str(MODELS[species][0]))
+
 static func create(data: Dictionary, scale_factor: float = 1.0) -> Node3D:
+	var species := species_of(data)
+	if has_model(species):
+		var entry: Array = MODELS[species]
+		var model := AssetLib.make(str(entry[0]), float(entry[1]) * scale_factor, "length", true)
+		if model != null:
+			var root := Node3D.new()
+			root.name = "FishModel_" + species
+			root.add_child(model)
+			if float(entry[3]) > 0.0:
+				AssetLib.recolor(model, entry[2], float(entry[3]))
+			var mutation: Dictionary = data.get("mutation", {})
+			var mutation_name := str(mutation.get("name", "None"))
+			if mutation_name != "None" and mutation.get("color") is Color:
+				AssetLib.apply_overlay(model, mutation["color"], 0.9 if mutation_name in GLOW_MUTATIONS else 0.0, mutation_name in ["Crystal", "Shiny", "Golden", "Frozen"])
+			return root
+	return _create_procedural(data, scale_factor)
+
+static func _create_procedural(data: Dictionary, scale_factor: float = 1.0) -> Node3D:
 	var fish := Node3D.new()
 	fish.name = "FishModel_" + str(data.get("id", "unknown"))
 	var fish_color: Color = data.get("color", Color("#69b9c9"))
@@ -19,7 +72,7 @@ static func create(data: Dictionary, scale_factor: float = 1.0) -> Node3D:
 
 	var body := MeshInstance3D.new()
 	body.name = "FishBody"
-	body.mesh = _build_body_mesh(str(data.get("id", "")), body_color, scale_factor)
+	body.mesh = _build_body_mesh(species_of(data), body_color, scale_factor)
 	body.material_override = body_material
 	fish.add_child(body)
 
@@ -40,7 +93,7 @@ static func create(data: Dictionary, scale_factor: float = 1.0) -> Node3D:
 		eye.material_override = eye_material
 		fish.add_child(eye)
 
-	match str(data.get("id", "")):
+	match species_of(data):
 		"puffer":
 			_add_puffer_spines(fish, body_color, scale_factor)
 		"ancient_ray":

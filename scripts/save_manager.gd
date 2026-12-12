@@ -50,7 +50,10 @@ static func load_settings() -> Dictionary:
 		"camera_sensitivity": 0.8,
 		"control_sensitivity": 0.8,
 		"quality": "Medium",
-		"invert_camera": false
+		"invert_camera": false,
+		"joystick_size": 1.0,
+		"button_size": 1.0,
+		"control_opacity": 0.75
 	}
 	var parsed := _read_json_dictionary(SETTINGS_PATH)
 	if parsed.is_empty() and FileAccess.file_exists(SETTINGS_BACKUP_PATH):

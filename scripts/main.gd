@@ -1,5 +1,9 @@
 extends Node3D
 
+const DAY_LENGTH_SECONDS := 300.0
+const START_PHASE := 0.22
+const SEA_LEVEL := -1.6
+
 const RODS := {
 	"Starter Rod": {"price":0,"cast":18.0,"strength":1.0,"line":1.0,"speed":1.0,"luck":0.0,"color":Color("#b9895a")},
 	"Wooden Rod": {"price":250,"cast":22.0,"strength":1.15,"line":1.15,"speed":1.08,"luck":0.02,"color":Color("#9b6941")},
@@ -57,11 +61,27 @@ var fish_pull := 0.0
 var reel_idle_time := 0.0
 var reel_pressed := false
 var menu_open := false
-var joystick_dragging := false
-var joystick_vector := Vector2.ZERO
-var joystick_knob: Control
-var joystick_base: Control
-var camera_drag := false
+var controls: MobileControls
+var lighting: WorldLighting
+var player_visual: Node3D
+var player_anim: AnimationPlayer
+var player_anim_name := ""
+var npc_nodes: Array[Node3D] = []
+var boat_speed := 0.0
+var jump_requested := false
+var cast_token := 0
+var player_anim_lock := 0.0
+var camera_zoom := 1.0
+var camera_zoom_scale := 1.0
+var boat_mooring := Vector3(5.2, SEA_LEVEL - 0.1, 19.0)
+var dock_end_z := 25.0
+const BOAT_MODEL := "boats/boat_row_small"
+const BOAT_MODEL_YAW := 0.0
+const WALK_SPEED := 5.0
+const RUN_SPEED := 8.5
+const BOAT_MAX_SPEED := 11.0
+var boat_heading := 0.0
+var camera_distance := 10.5
 var camera_yaw := 0.0
 var camera_pitch := -18.0
 var shop_nearby := ""
@@ -73,12 +93,8 @@ var event_timer := 45.0
 var event_active_time := 0.0
 var day_cycle_time := 0.0
 var active_event := ""
-var character_body_mesh: MeshInstance3D
-var fishing_rod_model: MeshInstance3D
-var left_arm: Node3D
-var right_arm: Node3D
-var left_leg: Node3D
-var right_leg: Node3D
+var fishing_rod_model: Node3D
+var rod_mount: Node3D
 var boat: Node3D
 var is_boating := false
 var main_menu_layer: CanvasLayer
@@ -87,7 +103,10 @@ var main_menu_status: Label
 var reset_dialog: ConfirmationDialog
 var audio_player: AudioStreamPlayer
 var music_player: AudioStreamPlayer
-var ocean_material: StandardMaterial3D
+var ocean_shader_material: ShaderMaterial
+var terrain_sand_color := Color("#dabd78")
+var terrain_radius := 23.5
+var terrain_scale_v := Vector3.ONE
 var ocean_mesh: MeshInstance3D
 var sun_light: DirectionalLight3D
 var rain_particles: CPUParticles3D
@@ -99,10 +118,11 @@ var status_label: Label
 var coins_label: Label
 var level_label: Label
 var xp_bar: ProgressBar
-var cast_button: Button
-var reel_button: Button
-var interact_button: Button
-var boat_button: Button
+var cast_button: MobileControls.ButtonProxy
+var reel_button: MobileControls.ButtonProxy
+var interact_button: MobileControls.ButtonProxy
+var boat_button: MobileControls.ButtonProxy
+var hud_blockers: Array[Control] = []
 var reel_progress_bar: ProgressBar
 var tension_progress_bar: ProgressBar
 var reel_meter_box: Control
@@ -143,8 +163,30 @@ func _normalize_state() -> void:
 	for key in defaults:
 		if not state.has(key):
 			state[key] = defaults[key]
+	for entry in state["inventory"]:
+		_hydrate_fish_entry(entry)
 	if not state["owned_rods"].has(state["equipped_rod"]):
 		state["equipped_rod"] = "Starter Rod"
+
+## Saved fish come back from JSON with Colors as strings. Restore typed values
+## from the species database so models and UI never see malformed data.
+func _hydrate_fish_entry(entry: Dictionary) -> void:
+	var species := str(entry.get("species", ""))
+	if species == "":
+		var parts := str(entry.get("id", "")).split("_")
+		if parts.size() > 2:
+			parts.resize(parts.size() - 2)
+		species = "_".join(parts)
+	entry["species"] = species
+	for template in FishDatabase.FISH:
+		if template["id"] == species:
+			entry["color"] = template["color"]
+			break
+	var mutation: Dictionary = entry.get("mutation", {})
+	for candidate in FishDatabase.MUTATIONS:
+		if candidate["name"] == str(mutation.get("name", "None")):
+			entry["mutation"] = candidate.duplicate(true)
+			break
 
 func _select_available_bait() -> void:
 	if int(state["baits"].get(selected_bait,0)) > 0:
@@ -162,45 +204,50 @@ func _build_world(location_name: String) -> void:
 	world_root.name = location_name.replace(" ", "")
 	add_child(world_root)
 
-	var world_environment := WorldEnvironment.new()
-	var environment := Environment.new()
-	environment.background_mode = Environment.BG_SKY
-	var sky := Sky.new()
-	var sky_material := ProceduralSkyMaterial.new()
+	lighting = WorldLighting.new()
+	world_root.add_child(lighting)
+	lighting.configure_location(location_style, location_name)
+	lighting.set_quality(_quality_index())
+	lighting.set_phase(day_cycle_time / DAY_LENGTH_SECONDS + START_PHASE)
+	world_environment_resource = lighting.environment
+	sun_light = lighting.sun
 	day_sky_color = location_style["sky"]
 	day_horizon_color = location_style["horizon"]
-	sky_material.sky_top_color = day_sky_color
-	sky_material.sky_horizon_color = day_horizon_color
-	sky_material.ground_bottom_color = location_style["ground"]
-	location_sky_material = sky_material
-	sky.sky_material = sky_material
-	environment.sky = sky
-	environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	environment.ambient_light_energy = 0.75
-	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	world_environment_resource = environment
-	world_environment.environment = environment
-	world_root.add_child(world_environment)
 
-	var sun := DirectionalLight3D.new()
-	sun.name = "Sun"
-	sun.rotation_degrees = Vector3(-48, -28, 0)
-	sun.light_energy = 1.35
-	sun.shadow_enabled = true
-	world_root.add_child(sun)
-	sun_light = sun
-
-	ocean_material = StandardMaterial3D.new()
-	ocean_material.albedo_color = location_style["water"]
-	ocean_material.roughness = 0.18
-	ocean_material.metallic = 0.08
-	ocean_mesh = _add_box(world_root, "AnimatedOcean", Vector3(0, -2.7, 0), Vector3(220, 1.2, 220), ocean_material)
+	var land_radius_for_water: float = float(location_style["radius"])
+	var water_scale := _location_terrain_scale(location_name)
+	ocean_shader_material = ShaderMaterial.new()
+	ocean_shader_material.shader = load("res://shaders/water.gdshader")
+	ocean_shader_material.set_shader_parameter("shallow_color", location_style["water"].lightened(0.18))
+	ocean_shader_material.set_shader_parameter("deep_color", location_style["water"].darkened(0.55))
+	ocean_shader_material.set_shader_parameter("island_radius", Vector2(land_radius_for_water * water_scale.x * 1.04, land_radius_for_water * water_scale.z * 1.04))
+	var ocean_plane := PlaneMesh.new()
+	ocean_plane.size = Vector2(300, 300)
+	ocean_plane.subdivide_width = 96
+	ocean_plane.subdivide_depth = 96
+	ocean_mesh = MeshInstance3D.new()
+	ocean_mesh.name = "AnimatedOcean"
+	ocean_mesh.mesh = ocean_plane
+	ocean_mesh.material_override = ocean_shader_material
+	ocean_mesh.position = Vector3(0, SEA_LEVEL, 0)
+	ocean_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	world_root.add_child(ocean_mesh)
+	# Seabed so the water never reveals an empty void.
+	var seabed := MeshInstance3D.new()
+	seabed.name = "Seabed"
+	var seabed_mesh := PlaneMesh.new()
+	seabed_mesh.size = Vector2(400, 400)
+	seabed.mesh = seabed_mesh
+	seabed.material_override = _material(location_style["sand"].darkened(0.35))
+	seabed.position = Vector3(0, SEA_LEVEL - 6.0, 0)
+	world_root.add_child(seabed)
 
 	var land_radius: float = float(location_style["radius"])
 	var terrain_scale := _location_terrain_scale(location_name)
 	current_land_radius = land_radius * minf(terrain_scale.x, terrain_scale.z) * 0.9
-	var sand_layer := _add_cylinder(world_root, "SandyIsland", Vector3(0, -1.0, 0), land_radius + 3.5, 3.0, location_style["sand"])
-	sand_layer.scale = terrain_scale
+	terrain_sand_color = location_style["sand"]
+	terrain_radius = land_radius
+	terrain_scale_v = terrain_scale
 	var terrain := MeshInstance3D.new()
 	terrain.name = "SculptedBiomeTerrain"
 	terrain.mesh = _build_terrain_mesh(location_name, land_radius, terrain_scale, location_style["land"], location_style["accent"])
@@ -220,48 +267,35 @@ func _build_world(location_name: String) -> void:
 
 	_build_region_terrain_details(location_name, location_style, land_radius)
 
-	# Main dock
-	var dock_style := _location_dock_style(location_name)
-	for i in range(int(dock_style["count"])):
-		var plank_position := Vector3(0, 0.55, 7.0 + i * float(dock_style["spacing"]))
-		var plank_size: Vector3 = dock_style["size"]
-		_add_box(world_root, "DockPlank", plank_position, plank_size, dock_style["plank_color"])
-		_add_box_collider(world_root, "DockCollision", plank_position, plank_size)
-	var ramp_position := Vector3(0, 0.3925, 5.5)
-	var ramp_size := Vector3(dock_style["size"].x, 0.25, 4.0)
-	var ramp_color: Color = dock_style["ramp_color"]
-	var dock_ramp := _add_box(world_root, "DockRamp", ramp_position, ramp_size, ramp_color)
-	dock_ramp.rotation.x = deg_to_rad(-5.0)
-	var ramp_body := StaticBody3D.new()
-	ramp_body.position = ramp_position
-	ramp_body.rotation.x = deg_to_rad(-5.0)
-	var ramp_shape := CollisionShape3D.new()
-	var ramp_box := BoxShape3D.new()
-	ramp_box.size = ramp_size
-	ramp_shape.shape = ramp_box
-	ramp_body.add_child(ramp_shape)
-	world_root.add_child(ramp_body)
-	for x in [-1.0, 1.0]:
-		for i in range(0, int(dock_style["count"]), 3):
-			var z := 7.5 + float(i) * float(dock_style["spacing"])
-			_add_cylinder(world_root, "DockPost", Vector3(x * (dock_style["size"].x * 0.5 - 0.3), 0.0, z), 0.18, 1.5, dock_style["post_color"])
+	_build_dock(location_name, _location_dock_style(location_name))
 
 	if location_name == "Starter Island":
-		_build_shop("Fishing Shop", Vector3(-9, 1.8, -6), "Fishing Shop")
-		_build_shop("Equipment Shop", Vector3(9, 1.8, -6), "Equipment Shop")
-		_build_npc("Bait Keeper", Vector3(-9, 0.9, -2.1), Color("#ef9d5d"))
-		_build_npc("Quest Captain", Vector3(4.5, 0.9, -10), Color("#5fc1db"))
+		_build_shop("Fishing Shop", Vector3(-9, 1.8, -6), "Fishing Shop", "env/house1")
+		_build_shop("Equipment Shop", Vector3(9, 1.8, -6), "Equipment Shop", "env/house3")
+		_build_npc("Bait Keeper", Vector3(-9, 0.9, -2.1), "characters/worker_male")
+		_build_npc("Quest Captain", Vector3(4.5, 0.9, -10), "characters/pirate_male")
+		_build_npc("Fish Buyer", Vector3(-12.5, 0.9, -3.2), "characters/chef_female")
+		_build_npc("Boat Captain", Vector3(5.2, 0.9, 15.5), "characters/old_classy_male")
 
 	var sign_z := -minf(17.0, current_land_radius - 3.0)
-	var sign_pos := Vector3(0, 1.0, sign_z)
-	_add_box(world_root, "IslandSignPost", sign_pos, Vector3(0.28, 2.0, 0.28), Color("#75513a"))
-	_add_box(world_root, location_name.replace(" ", "") + "Sign", sign_pos + Vector3(0, 1.25, 0), Vector3(5.0, 1.2, 0.25), location_style["sand"])
+	var sign_pos := Vector3(0, _ground_y(0.0, sign_z), sign_z)
+	_add_box(world_root, "IslandSignPost", sign_pos + Vector3(0, 1.0, 0), Vector3(0.28, 2.0, 0.28), Color("#75513a"))
+	_add_box(world_root, location_name.replace(" ", "") + "Sign", sign_pos + Vector3(0, 2.25, 0), Vector3(5.0, 1.2, 0.25), location_style["sand"].darkened(0.1))
+	var sign_label := Label3D.new()
+	sign_label.text = location_name
+	sign_label.font_size = 52
+	sign_label.pixel_size = 0.0100
+	sign_label.modulate = Color("#3a2a1c")
+	sign_label.outline_size = 0
+	sign_label.position = sign_pos + Vector3(0, 2.25, 0.14)
+	world_root.add_child(sign_label)
 
 	_build_region_landmarks(location_name, location_style)
+	_spawn_boat()
 
 	for i in range(8):
 		var angle := TAU * float(i) / 8.0
-		var fish_pos := Vector3(cos(angle) * 32.0, -2.1, sin(angle) * 32.0)
+		var fish_pos := Vector3(cos(angle) * 32.0, SEA_LEVEL - 1.0, sin(angle) * 32.0)
 		_create_visible_fish(fish_pos, i)
 
 func _location_style(location: String) -> Dictionary:
@@ -303,7 +337,7 @@ func _location_dock_style(location: String) -> Dictionary:
 func _build_terrain_mesh(location: String, radius: float, terrain_scale: Vector3, land_color: Color, accent: Color) -> ArrayMesh:
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	const RINGS := 9
+	const RINGS := 16
 	const SEGMENTS := 64
 	var center := Vector3.ZERO
 	for segment in range(SEGMENTS):
@@ -321,15 +355,37 @@ func _build_terrain_mesh(location: String, radius: float, terrain_scale: Vector3
 			var outer_a := _terrain_point(location, angle_a, outer_ratio, radius, terrain_scale)
 			var outer_b := _terrain_point(location, angle_b, outer_ratio, radius, terrain_scale)
 			_add_terrain_triangle(surface, inner_a, outer_a, outer_b, land_color, accent)
-			_add_terrain_triangle(surface, inner_a, inner_b, outer_b, land_color, accent)
+			_add_terrain_triangle(surface, inner_a, outer_b, inner_b, land_color, accent)
 	surface.generate_normals()
 	return surface.commit()
 
-func _terrain_point(location: String, angle: float, radial_ratio: float, radius: float, terrain_scale: Vector3) -> Vector3:
-	var seed := float(["Starter Island", "Crystal Lake", "Tropical Paradise", "Frozen Arctic", "Deep Sea", "Ancient Ruins"].find(location))
-	var coastline := 1.0 + 0.045 * sin(angle * 3.0 + seed) + 0.025 * cos(angle * 5.0 - seed)
+const LOCATION_ORDER := ["Starter Island", "Crystal Lake", "Tropical Paradise", "Frozen Arctic", "Deep Sea", "Ancient Ruins"]
+
+func _coastline(angle: float, seed: float) -> float:
+	return 1.0 + 0.045 * sin(angle * 3.0 + seed) + 0.025 * cos(angle * 5.0 - seed)
+
+func _terrain_elevation(location: String, angle: float, radial_ratio: float) -> float:
+	var seed := float(LOCATION_ORDER.find(location))
 	var ridge_strength := 0.12 if location == "Starter Island" else 0.24
 	var elevation := radial_ratio * (sin(angle * 4.0 + seed) * ridge_strength + cos(angle * 7.0 - seed) * ridge_strength * 0.45)
+	var beach_drop := 3.2 * pow(smoothstep(0.76, 1.0, radial_ratio), 1.25)
+	var rolling := sin(angle * 2.0 + radial_ratio * 5.0 + seed) * 0.18 * smoothstep(0.1, 0.5, radial_ratio) * (1.0 - smoothstep(0.7, 0.9, radial_ratio))
+	return elevation + rolling - beach_drop
+
+## World-space ground height at (x, z) for the current island (matches the terrain mesh).
+func _ground_y(x: float, z: float) -> float:
+	var sx := maxf(0.01, terrain_scale_v.x)
+	var sz := maxf(0.01, terrain_scale_v.z)
+	var angle := atan2(z / sz, x / sx)
+	var seed := float(LOCATION_ORDER.find(current_location))
+	var edge := terrain_radius * _coastline(angle, seed)
+	var ratio := clampf(Vector2(x / sx, z / sz).length() / maxf(0.01, edge), 0.0, 1.0)
+	return _terrain_elevation(current_location, angle, ratio) + 0.12
+
+func _terrain_point(location: String, angle: float, radial_ratio: float, radius: float, terrain_scale: Vector3) -> Vector3:
+	var seed := float(LOCATION_ORDER.find(location))
+	var coastline := _coastline(angle, seed)
+	var elevation := _terrain_elevation(location, angle, radial_ratio)
 	return Vector3(
 		cos(angle) * radius * radial_ratio * coastline * terrain_scale.x,
 		elevation,
@@ -339,119 +395,154 @@ func _terrain_point(location: String, angle: float, radial_ratio: float, radius:
 func _add_terrain_triangle(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, land_color: Color, accent: Color) -> void:
 	for point in [a, b, c]:
 		var color_blend := clampf((point.y + 0.2) * 0.32, 0.0, 0.24)
-		surface.set_color(land_color.lerp(accent, color_blend))
+		var shade := land_color.lerp(accent, color_blend)
+		# sand toward the waterline, darker wet sand below the surface
+		var sand_amount := smoothstep(-0.2, -1.1, point.y)
+		shade = shade.lerp(terrain_sand_color, sand_amount)
+		if point.y < SEA_LEVEL - 0.1:
+			shade = shade.darkened(0.25)
+		# subtle patchiness so the ground is not one flat colour
+		var patch := 0.93 + 0.14 * sin(point.x * 0.9) * cos(point.z * 0.8)
+		surface.set_color(Color(shade.r * patch, shade.g * patch, shade.b * patch))
 		surface.add_vertex(point)
 
 func _build_region_terrain_details(location: String, style: Dictionary, radius: float) -> void:
+	# Keep scatter away from the dock approach, shops and NPCs.
+	var keep_clear: Array = [
+		{"pos": Vector2(0, 14), "radius": 6.0},
+		{"pos": Vector2(0, -4), "radius": 3.5},
+	]
+	if location == "Starter Island":
+		keep_clear.append({"pos": Vector2(-9, -5), "radius": 7.0})
+		keep_clear.append({"pos": Vector2(9, -5), "radius": 7.0})
+		keep_clear.append({"pos": Vector2(4.5, -10), "radius": 3.0})
 	match location:
 		"Starter Island":
-			for z in range(-15, 18, 3):
-				_add_sphere(world_root, "PathPebble", Vector3(rng.randf_range(-1.2, 1.2), 0.38, z), 0.18, Color("#d7c8a1"))
-			for i in range(40):
-				var angle := rng.randf() * TAU
-				var distance := rng.randf_range(maxf(10.0, radius - 9.0), radius - 2.0)
-				_add_sphere(world_root, "GrassTuft", Vector3(cos(angle) * distance, 0.45, sin(angle) * distance), rng.randf_range(0.12, 0.22), Color("#71ba63"))
+			_scatter("env/grass_leafs_large", 140, 0.7, 1.3, 4.0, radius - 1.0, Color("#5fae4a"), keep_clear)
+			_scatter("env/flower_yellow_b", 40, 0.5, 0.8, 5.0, radius - 4.0, Color(0, 0, 0, 0), keep_clear)
+			_scatter("env/flower_red_b", 30, 0.5, 0.8, 5.0, radius - 4.0, Color(0, 0, 0, 0), keep_clear)
+			_scatter("env/flower_purple_a", 30, 0.5, 0.8, 5.0, radius - 4.0, Color(0, 0, 0, 0), keep_clear)
+			_scatter("env/plant_bush", 28, 0.9, 1.6, 8.0, radius - 3.0, Color(0, 0, 0, 0), keep_clear)
+			_scatter("env/stone_small_d", 30, 0.7, 1.4, 6.0, radius, Color(0, 0, 0, 0), keep_clear)
+			for pos in [Vector3(-16, 0, -12), Vector3(14, 0, -14), Vector3(-5, 0, -16), Vector3(17, 0, 6), Vector3(-18, 0, 8), Vector3(12, 0, 12)]:
+				_add_willow(pos, style["land"])
+			_place_model("props/barrel", Vector3(-6.5, 0, -2.2), 1.1, "height", true)
+			_place_model("props/bucket_fishes", Vector3(-11.0, 0, -2.0), 0.9, "height")
 		"Crystal Lake":
-			_add_cylinder(world_root, "MirrorLake", Vector3(0, 0.365, -13.0), 5.2, 0.06, style["water"])
-			_add_cylinder(world_root, "LakeShore", Vector3(0, 0.36, -13.0), 6.8, 0.035, style["sand"])
+			_scatter("env/grass_leafs_large", 110, 0.7, 1.2, 4.0, radius - 1.0, Color(0, 0, 0, 0), keep_clear)
+			_scatter("env/flower_purple_a", 60, 0.5, 0.9, 5.0, radius - 4.0, Color(0, 0, 0, 0), keep_clear)
+			_scatter("env/plant_bush_small", 25, 0.9, 1.5, 8.0, radius - 3.0, Color("#9ad1d6"), keep_clear)
 			for pos in [Vector3(-11, 0, -10), Vector3(11, 0, -10), Vector3(-13, 0, 3), Vector3(13, 0, 4), Vector3(-9, 0, 12), Vector3(9, 0, 12)]:
 				_add_crystal(pos, style["accent"])
-			for pos in [Vector3(-17, 0, -15), Vector3(17, 0, -13), Vector3(-18, 0, 13), Vector3(18, 0, 14)]:
+			for pos in [Vector3(-17, 0, -15), Vector3(17, 0, -13), Vector3(-18, 0, 13), Vector3(18, 0, 14), Vector3(-6, 0, -17), Vector3(7, 0, -18)]:
 				_add_willow(pos, style["land"])
+			# Mountain ring behind the lake.
+			for i in range(7):
+				var a := PI + (float(i) / 6.0) * PI
+				var mountain := _place_model("env/rock_tall_a", Vector3(cos(a) * (radius - 1.0), 0, sin(a) * (radius - 1.0)), rng.randf_range(10.0, 15.0), "height", true)
+				if mountain != null:
+					AssetLib.recolor(mountain, Color("#8aa0b8"), 0.35)
 		"Tropical Paradise":
-			_add_cylinder(world_root, "HiddenLagoon", Vector3(9, 0.37, -8), 8.5, 0.08, style["water"])
-			_add_cylinder(world_root, "LagoonSandbar", Vector3(9, 0.35, -8), 10.2, 0.07, style["sand"])
-			for pos in [Vector3(-18, -0.2, -13), Vector3(-12, -0.2, 14), Vector3(17, -0.2, 14), Vector3(18, -0.2, -14), Vector3(5, -0.2, -19)]:
+			_scatter("env/grass_leafs_large", 90, 0.7, 1.2, 4.0, radius - 1.0, Color(0, 0, 0, 0), keep_clear)
+			_scatter("env/flower_red_b", 50, 0.5, 0.9, 5.0, radius - 4.0, Color(0, 0, 0, 0), keep_clear)
+			_scatter("env/flower_yellow_b", 40, 0.5, 0.9, 5.0, radius - 4.0, Color(0, 0, 0, 0), keep_clear)
+			_scatter("env/plant_bush", 30, 0.9, 1.6, 6.0, radius - 3.0, Color("#4fb36a"), keep_clear)
+			for pos in [Vector3(-18, 0, -13), Vector3(-12, 0, 14), Vector3(17, 0, 14), Vector3(18, 0, -14), Vector3(5, 0, -19), Vector3(-6, 0, -7), Vector3(11, 0, -9)]:
 				_add_palm(pos)
 			for pos in [Vector3(-12, 0, 8), Vector3(13, 0, 9), Vector3(-15, 0, -12), Vector3(15, 0, -12)]:
 				_add_coral_cluster(pos, style["accent"])
-			_add_box(world_root, "BeachCabana", Vector3(-13, 1.25, -2), Vector3(4.5, 2.5, 3.5), Color("#e6bc7c"))
-			_add_box(world_root, "CabanaRoof", Vector3(-13, 2.8, -2), Vector3(5.2, 0.5, 4.2), Color("#bb6949"))
+			_place_model("env/tent_detailed_closed", Vector3(-13, 0, -2), 4.5, "max", true)
+			_place_model("props/barrel", Vector3(-10, 0, -1), 1.1, "height", true)
 		"Frozen Arctic":
+			_scatter("env/stone_small_d", 50, 0.8, 1.6, 5.0, radius, Color("#dff4ff"), keep_clear)
 			for i in range(7):
 				var x := -18.0 + float(i) * 6.0
-				_add_box(world_root, "IceFissure", Vector3(x, 0.37, -10), Vector3(0.22, 0.025, 14), Color("#397d9b"))
-			for pos in [Vector3(-19, 0, -15), Vector3(19, 0, -13), Vector3(-19, 0, 13), Vector3(19, 0, 14)]:
+				_add_box(world_root, "IceFissure", Vector3(x, _ground_y(x, -10) + 0.03, -10), Vector3(0.22, 0.025, 14), Color("#397d9b"))
+			for pos in [Vector3(-19, 0, -15), Vector3(19, 0, -13), Vector3(-19, 0, 13), Vector3(19, 0, 14), Vector3(0, 0, -20)]:
 				_add_glacier_spire(pos, style["accent"])
-			for pos in [Vector3(-15, 0, -3), Vector3(15, 0, -7), Vector3(-17, 0, 10), Vector3(17, 0, 11)]:
+			for pos in [Vector3(-15, 0, -3), Vector3(15, 0, -7), Vector3(-17, 0, 10), Vector3(17, 0, 11), Vector3(-8, 0, -15), Vector3(9, 0, -16)]:
 				_add_conifer(pos, style["rock"])
-			_add_box(world_root, "IceFishingHut", Vector3(-11, 1.5, -8), Vector3(4.5, 3, 4), Color("#b4dce4"))
-			_add_box(world_root, "HutRoof", Vector3(-11, 3.2, -8), Vector3(5, 0.5, 4.5), Color("#7299aa"))
+			var hut := _place_model("env/tent_detailed_closed", Vector3(-11, 0, -8), 5.0, "max", true)
+			if hut != null:
+				AssetLib.recolor(hut, Color("#cfe7f0"), 0.5)
 		"Deep Sea":
-			_add_box(world_root, "AbyssTrench", Vector3(0, 0.37, -12), Vector3(29, 0.08, 3.8), Color("#0b2444"))
-			_add_box(world_root, "AbyssTrenchRim", Vector3(0, 0.42, -9.5), Vector3(29, 0.3, 0.6), style["rock"])
+			_scatter("env/stone_small_d", 60, 0.8, 1.8, 4.0, radius, Color("#26364a"), keep_clear)
 			for i in range(6):
 				var x := -12.5 + float(i) * 5.0
-				_add_cylinder(world_root, "BasaltVent", Vector3(x, 1.2, -15), 0.7, 2.4, style["rock"])
-				_add_sphere(world_root, "VentGlow", Vector3(x, 2.5, -15), 0.35, style["accent"])
+				_add_cylinder(world_root, "BasaltVent", Vector3(x, _ground_y(x, -15) + 1.2, -15), 0.7, 2.4, style["rock"])
+				_add_sphere(world_root, "VentGlow", Vector3(x, _ground_y(x, -15) + 2.6, -15), 0.35, style["accent"])
 				_add_coral_cluster(Vector3(x, 0.3, 8.5), style["accent"])
-			_build_archway(Vector3(0, 0.5, -12), 12, 7, style["rock"])
+			for pos in [Vector3(-16, 0, -6), Vector3(16, 0, -8), Vector3(-6, 0, -18), Vector3(8, 0, -17)]:
+				var r := _place_model("env/rock_large_b", pos, rng.randf_range(4.0, 6.0), "max", true)
+				if r != null:
+					AssetLib.recolor(r, Color("#2c3f56"), 0.6)
+			_place_model("props/anchor", Vector3(-4, 0, 6), 2.0, "height")
 		"Ancient Ruins":
-			for x in [-12.0, -6.0, 0.0, 6.0, 12.0]:
-				_add_box(world_root, "SunkenCausewayStone", Vector3(x, 0.39, -9), Vector3(5.6, 0.25, 2.8), style["sand"])
+			_scatter("env/stone_small_d", 50, 0.8, 1.6, 4.0, radius, Color("#c9bb92"), keep_clear)
+			_scatter("env/grass_leafs_large", 50, 0.7, 1.2, 4.0, radius - 2.0, Color("#b9a96a"), keep_clear)
 			for pos in [Vector3(-18, 0, -15), Vector3(18, 0, -15), Vector3(-18, 0, 13), Vector3(18, 0, 13)]:
 				_add_rock(pos, style["rock"])
+			for pos in [Vector3(-9, 0, 4), Vector3(10, 0, 2), Vector3(-12, 0, -4), Vector3(13, 0, -4)]:
+				_place_model("ruins/column_round_short", pos, 3.2, "height", true)
+			_place_model("ruins/bricks", Vector3(-6, 0, 8), 2.5, "max")
+			_place_model("ruins/bricks", Vector3(7, 0, 9), 2.5, "max")
+			_place_model("ruins/cart", Vector3(14, 0, 8), 3.0, "max", true)
+			_place_model("ruins/chest_gold", Vector3(0, 0, -20), 1.4, "max", true)
+			_place_model("env/large_bones", Vector3(-14, 0, 6), 4.0, "max")
+			_place_model("env/skulls", Vector3(12, 0, -6), 1.2, "max")
 
 func _build_region_landmarks(location: String, style: Dictionary) -> void:
 	match location:
 		"Starter Island":
-			for pos in [Vector3(-17, -0.2, -8), Vector3(15, -0.2, -11), Vector3(18, -0.2, 5), Vector3(-16, -0.2, 12), Vector3(8, -0.2, -18), Vector3(-20, -0.2, 2)]:
+			for pos in [Vector3(-17, 0, -8), Vector3(15, 0, -11), Vector3(18, 0, 3), Vector3(-16, 0, 12), Vector3(8, 0, -18), Vector3(-20, 0, 2)]:
 				_add_palm(pos)
 		"Crystal Lake":
-			_build_archway(Vector3(-15, 0.5, -12), 10, 5.5, style["rock"])
+			_build_archway(Vector3(-15, 0, -12), 10, 5.5, style["rock"])
 			_add_crystal(Vector3(-5, 0, -14), style["accent"])
 			_add_crystal(Vector3(6, 0, -15), style["accent"])
 		"Tropical Paradise":
-			for pos in [Vector3(-17, -0.2, 4), Vector3(17, -0.2, 4), Vector3(-5, -0.2, 17), Vector3(7, -0.2, -18)]:
+			for pos in [Vector3(-17, 0, 4), Vector3(17, 0, 4), Vector3(-5, 0, 17), Vector3(7, 0, -18)]:
 				_add_palm(pos)
-			_add_box(world_root, "ReefLookout", Vector3(14, 1.0, -3), Vector3(3.2, 2.0, 2.5), Color("#d8a970"))
+			_place_model("env/house1", Vector3(14, 0, -3), 7.5, "width", true, true, PI)
 		"Frozen Arctic":
-			_add_box(world_root, "IceFishingPlatform", Vector3(0, 0.42, 10), Vector3(8, 0.35, 5), Color("#b4efff"))
-			_build_archway(Vector3(0, 0.5, -18), 14, 8, style["rock"])
+			_build_archway(Vector3(0, 0, -18), 14, 8, Color("#bfe6f2"))
+			_place_model("env/log_stack", Vector3(-6, 0, 6), 2.5, "max", true)
 		"Deep Sea":
-			_add_box(world_root, "ResearchPlatform", Vector3(-10, 0.8, 2), Vector3(7, 1.6, 5), Color("#364c61"))
-			_add_cylinder(world_root, "SubmersibleTower", Vector3(-10, 2.0, 2), 1.4, 2.5, style["accent"])
+			_place_model("env/sawmill", Vector3(-10, 0, 2), 9.0, "width", true)
+			_build_archway(Vector3(0, 0, -12), 12, 7, style["rock"])
 		"Ancient Ruins":
-			_build_archway(Vector3(0, 0.5, -10), 14, 7, style["rock"])
+			_build_archway(Vector3(0, 0, -10), 14, 7, style["rock"])
 			for i in range(5):
 				var x := -10.0 + float(i) * 5.0
-				_add_cylinder(world_root, "TemplePillar", Vector3(x, 2.0, -16), 0.65, 4.0, Color("#987f62"))
-				_add_box(world_root, "PillarBase", Vector3(x, 0.55, -16), Vector3(2.0, 0.6, 2.0), Color("#b39a70"))
-			_add_box(world_root, "TempleAltar", Vector3(0, 0.9, -18.0), Vector3(4.5, 1.8, 2.5), style["accent"])
+				_place_model("ruins/arch_round_round_column", Vector3(x, 0, -16), 5.0, "height", true, true, 0.0)
+			_place_model("env/statue_obelisk", Vector3(0, 0, -18.5), 5.0, "height", true)
 
 func _build_archway(pos: Vector3, width: float, height: float, color: Color) -> void:
+	var arch := AssetLib.make("ruins/arch_round", maxf(width, height) * 0.85, "max")
+	if arch == null:
+		return
+	arch.name = "Archway"
+	arch.position = Vector3(pos.x, _ground_y(pos.x, pos.z), pos.z)
+	AssetLib.recolor(arch, color, 0.0)
+	world_root.add_child(arch)
+	var inner := arch.get_child(0) as Node3D
+	var box := AssetLib.local_aabb(inner)
 	for side in [-1.0, 1.0]:
-		_add_box(world_root, "ArchPillar", pos + Vector3(side * width * 0.5, height * 0.5, 0), Vector3(0.9, height, 1.1), color)
-		_add_box(world_root, "ArchBase", pos + Vector3(side * width * 0.5, 0.35, 0), Vector3(1.8, 0.7, 2.0), color.lightened(0.12))
-	_add_box(world_root, "ArchLintel", pos + Vector3(0, height, 0), Vector3(width + 1.8, 1.1, 1.4), color)
+		AssetLib.add_static_collision(world_root, arch, Vector3(box.size.x * 0.12, box.size.y, box.size.z * 0.9), Vector3(side * box.size.x * 0.4, 0, 0))
 
 func _add_willow(pos: Vector3, color: Color) -> void:
-	_add_cylinder(world_root, "WillowTrunk", pos + Vector3(0, 2.0, 0), 0.42, 4.0, Color("#655443"))
-	for side in [-1.0, 1.0]:
-		_add_sphere(world_root, "WillowCrown", pos + Vector3(side * 1.2, 3.5, 0), 1.45, color.darkened(0.12))
-		_add_cylinder(world_root, "WillowBough", pos + Vector3(side * 1.2, 2.2, 0), 0.08, 2.8, color)
+	_place_model(rng_pick(["env/tree_oak", "env/tree_default", "env/tree_detailed_dark"]), pos, rng.randf_range(5.5, 7.5), "height", true)
 
 func _add_conifer(pos: Vector3, color: Color) -> void:
-	_add_cylinder(world_root, "ConiferTrunk", pos + Vector3(0, 1.0, 0), 0.22, 2.0, Color("#55493e"))
-	for tier in range(3):
-		var cone := MeshInstance3D.new()
-		var mesh := CylinderMesh.new()
-		mesh.top_radius = 0.0
-		mesh.bottom_radius = 1.2 - tier * 0.22
-		mesh.height = 2.4
-		cone.mesh = mesh
-		cone.position = pos + Vector3(0, 2.0 + tier * 0.85, 0)
-		cone.material_override = _material(color.lightened(float(tier) * 0.08))
-		world_root.add_child(cone)
+	var tree := _place_model(rng_pick(["env/tree_pine_tall_c_detailed", "env/tree_pine_round_f", "env/tree_pine_small_a"]), pos, rng.randf_range(5.0, 7.5), "height", true)
+	if current_location == "Frozen Arctic" and tree != null:
+		AssetLib.recolor(tree, Color("#e9f6ff"), 0.45)
 
 func _add_glacier_spire(pos: Vector3, color: Color) -> void:
-	var spire := MeshInstance3D.new()
-	var mesh := PrismMesh.new()
-	mesh.size = Vector3(3.5, rng.randf_range(5.0, 9.0), 3.2)
-	spire.mesh = mesh
-	spire.position = pos + Vector3(0, mesh.size.y * 0.5, 0)
-	spire.material_override = _material(color)
-	world_root.add_child(spire)
+	var spire := _place_model(rng_pick(["env/rock_tall_a", "env/rock_tall_h", "env/stone_tall_b"]), pos, rng.randf_range(5.0, 9.0), "height", true)
+	if spire != null:
+		AssetLib.recolor(spire, Color("#bfeaff"), 0.8)
+		AssetLib.apply_overlay(spire, Color("#aee8ff"), 0.15, true)
 
 func _add_coral_cluster(pos: Vector3, color: Color) -> void:
 	for branch in range(5):
@@ -463,15 +554,9 @@ func _add_coral_cluster(pos: Vector3, color: Color) -> void:
 		segment.rotation.x = direction.z * 0.55
 
 func _add_rock(pos: Vector3, color: Color) -> void:
-	var rock := MeshInstance3D.new()
-	var mesh := SphereMesh.new()
-	mesh.radius = 1.0
-	mesh.height = 1.8
-	rock.mesh = mesh
-	rock.scale = Vector3(rng.randf_range(0.7,1.6),rng.randf_range(0.6,1.5),rng.randf_range(0.7,1.6))
-	rock.position = pos + Vector3(0, 0.6, 0)
-	rock.material_override = _material(color)
-	world_root.add_child(rock)
+	var rock := _place_model(rng_pick(["env/rock_large_a", "env/rock_large_b", "env/rock_large_c", "env/stone_large_a"]), pos, rng.randf_range(2.0, 3.6), "max", true)
+	if rock != null:
+		AssetLib.recolor(rock, color, 0.25)
 
 func _add_crystal(pos: Vector3, color: Color) -> void:
 	var crystal := MeshInstance3D.new()
@@ -486,11 +571,27 @@ func _add_crystal(pos: Vector3, color: Color) -> void:
 	crystal.material_override = material
 	world_root.add_child(crystal)
 
-func _build_shop(label: String, pos: Vector3, shop_type: String) -> void:
-	_add_box(world_root, label, pos, Vector3(7, 3.6, 5), Color("#e5a65e"))
-	_add_box_collider(world_root, label + "Collision", pos, Vector3(7, 3.6, 5))
-	_add_box(world_root, label + "Roof", pos + Vector3(0, 2.2, 0), Vector3(8, 0.65, 6), Color("#b95745"))
-	_add_box(world_root, label + "Door", pos + Vector3(0, -0.6, 2.56), Vector3(1.2, 2.4, 0.12), Color("#694b3b"))
+func _build_shop(label: String, pos: Vector3, shop_type: String, model_path: String = "env/house1") -> void:
+	var ground := _ground_y(pos.x, pos.z)
+	var house := AssetLib.make(model_path, 7.5, "max")
+	if house != null:
+		house.name = label
+		house.position = Vector3(pos.x, ground, pos.z)
+		house.rotation.y = PI if pos.x > 0 else PI  # doors face the spawn point
+		world_root.add_child(house)
+		var inner := house.get_child(0) as Node3D
+		var box := AssetLib.local_aabb(inner)
+		AssetLib.add_static_collision(world_root, house, Vector3(box.size.x * 0.9, box.size.y, box.size.z * 0.9))
+	var sign_label := Label3D.new()
+	sign_label.text = label
+	sign_label.font_size = 56
+	sign_label.pixel_size = 0.012
+	sign_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	sign_label.modulate = Color("#fff4cf")
+	sign_label.outline_size = 14
+	sign_label.outline_modulate = Color("#2a1a10")
+	sign_label.position = Vector3(pos.x, ground + 6.6, pos.z)
+	world_root.add_child(sign_label)
 	var interaction := Area3D.new()
 	interaction.name = shop_type + "Interaction"
 	var collision := CollisionShape3D.new()
@@ -513,46 +614,181 @@ func _add_box_collider(parent: Node, label: String, pos: Vector3, dimensions: Ve
 	body.add_child(collision)
 	parent.add_child(body)
 
-func _build_npc(label: String, pos: Vector3, color: Color) -> void:
+func _build_npc(label: String, pos: Vector3, model_path: String) -> void:
 	var npc := CharacterBody3D.new()
 	npc.name = label
-	npc.position = pos
-	var body := MeshInstance3D.new()
-	var body_mesh := CapsuleMesh.new()
-	body_mesh.radius = 0.65
-	body_mesh.height = 2.2
-	body.mesh = body_mesh
-	body.material_override = _material(color)
-	npc.add_child(body)
-	var head := MeshInstance3D.new()
-	var head_mesh := SphereMesh.new()
-	head_mesh.radius = 0.48
-	head_mesh.height = 0.96
-	head.mesh = head_mesh
-	head.position = Vector3(0, 1.45, 0)
-	head.material_override = _material(Color("#efc3a5"))
-	npc.add_child(head)
+	npc.position = Vector3(pos.x, _ground_y(pos.x, pos.z) + 1.0, pos.z)
+	var visual := AssetLib.make(model_path, 2.0, "height")
+	if visual != null:
+		visual.position.y = -1.0
+		visual.rotation.y = 0.0
+		npc.add_child(visual)
+		var anim := AssetLib.find_animation_player(visual)
+		if anim != null:
+			var clip := "Idle" if anim.has_animation("Idle") else ""
+			if clip != "":
+				anim.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
+				anim.play(clip)
 	var collision := CollisionShape3D.new()
 	var shape := CapsuleShape3D.new()
-	shape.radius = 0.62
-	shape.height = 2.2
+	shape.radius = 0.5
+	shape.height = 2.0
 	collision.shape = shape
 	npc.add_child(collision)
+	var name_label := Label3D.new()
+	name_label.text = label
+	name_label.font_size = 40
+	name_label.pixel_size = 0.01
+	name_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	name_label.no_depth_test = true
+	name_label.outline_size = 12
+	name_label.outline_modulate = Color("#10202c")
+	name_label.position = Vector3(0, 1.55, 0)
+	npc.add_child(name_label)
 	world_root.add_child(npc)
+	npc_nodes.append(npc)
 
 func _add_palm(pos: Vector3) -> void:
-	_add_cylinder(world_root, "PalmTrunk", pos + Vector3(0, 1.5, 0), 0.38, 3.0, Color("#806045"))
-	for i in range(7):
-		var angle := TAU * float(i) / 7.0
-		var leaf_pos := pos + Vector3(cos(angle) * 1.25, 3.0, sin(angle) * 1.25)
-		_add_sphere(world_root, "PalmLeaf", leaf_pos, 0.75, Color("#54a95d"))
+	_place_model(rng_pick(["env/palm_tree_1", "env/palm_tree_2", "env/palm_tree_3"]), pos, rng.randf_range(6.0, 8.0), "height", true)
+
+func rng_pick(options: Array) -> String:
+	return str(options[rng.randi_range(0, options.size() - 1)])
+
+## Instance a GLB model standing on the terrain at `pos` (y is ignored for land
+## when `on_ground` is true), with an optional trunk-sized collider.
+func _place_model(path: String, pos: Vector3, size: float, fit: String = "max", collide: bool = false, on_ground: bool = true, yaw: float = -1.0) -> Node3D:
+	var model := AssetLib.make(path, size, fit)
+	if model == null:
+		return null
+	model.name = path.get_file()
+	var y := _ground_y(pos.x, pos.z) if on_ground else pos.y
+	model.position = Vector3(pos.x, y, pos.z)
+	model.rotation.y = rng.randf() * TAU if yaw < 0.0 else yaw
+	world_root.add_child(model)
+	if collide:
+		var inner := model.get_child(0) as Node3D
+		var box := AssetLib.local_aabb(inner)
+		var radius := clampf(minf(box.size.x, box.size.z) * 0.22, 0.25, 1.4)
+		var body := StaticBody3D.new()
+		body.name = "Collision"
+		var shape := CollisionShape3D.new()
+		var cyl := CylinderShape3D.new()
+		cyl.radius = radius
+		cyl.height = minf(box.size.y, 3.0)
+		shape.shape = cyl
+		shape.position.y = cyl.height * 0.5
+		body.add_child(shape)
+		model.add_child(body)
+	return model
+
+## Scatter many copies of a small model (grass, flowers, bushes, pebbles) using
+## one MultiMesh per mesh part, so hundreds of plants cost only a few draw calls.
+func _scatter(path: String, count: int, min_size: float, max_size: float, min_radius: float, max_radius: float, tint: Color = Color(0, 0, 0, 0), avoid: Array = []) -> void:
+	if DisplayServer.get_name() == "headless":
+		return  # The headless dummy renderer has no mesh storage for MultiMesh.
+	var base := AssetLib.make(path, 1.0, "max")
+	if base == null:
+		return
+	var inner := base.get_child(0) as Node3D
+	var placements: Array[Transform3D] = []
+	var tries := 0
+	while placements.size() < count and tries < count * 6:
+		tries += 1
+		var angle := rng.randf() * TAU
+		var dist := rng.randf_range(min_radius, max_radius)
+		var x := cos(angle) * dist * terrain_scale_v.x
+		var z := sin(angle) * dist * terrain_scale_v.z
+		var blocked := false
+		for zone in avoid:
+			if Vector2(x, z).distance_to(zone["pos"]) < float(zone["radius"]):
+				blocked = true
+				break
+		if blocked:
+			continue
+		var y := _ground_y(x, z)
+		if y < SEA_LEVEL + 0.35:
+			continue
+		var sc := rng.randf_range(min_size, max_size)
+		var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * sc)
+		placements.append(Transform3D(basis, Vector3(x, y, z)))
+	if placements.is_empty():
+		base.free()
+		return
+	for node in inner.find_children("*", "MeshInstance3D", true, false):
+		var part := node as MeshInstance3D
+		if part.mesh == null:
+			continue
+		var part_xform := Transform3D.IDENTITY
+		var current: Node = part
+		while current != null and current != base:
+			if current is Node3D:
+				part_xform = (current as Node3D).transform * part_xform
+			current = current.get_parent()
+		var multi := MultiMesh.new()
+		multi.transform_format = MultiMesh.TRANSFORM_3D
+		multi.mesh = part.mesh
+		multi.instance_count = placements.size()
+		for i in placements.size():
+			multi.set_instance_transform(i, placements[i] * part_xform)
+		var instance := MultiMeshInstance3D.new()
+		instance.name = "Scatter_" + path.get_file()
+		instance.multimesh = multi
+		if tint.a > 0.0:
+			var mat := part.get_active_material(0)
+			if mat is StandardMaterial3D:
+				var copy := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+				copy.albedo_color = copy.albedo_color.lerp(tint, 0.5)
+				instance.material_override = copy
+		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		world_root.add_child(instance)
+	base.free()
+
+func _build_dock(location_name: String, dock_style: Dictionary) -> void:
+	var start_z := 5.0
+	# Find where the beach meets the water along the dock axis, then reach 9 m past it.
+	var shore_z := start_z
+	while shore_z < 60.0 and _ground_y(0.0, shore_z) > SEA_LEVEL + 0.15:
+		shore_z += 0.25
+	var length := maxf(float(dock_style["count"]) * float(dock_style["spacing"]) + 3.0, shore_z + 9.0 - start_z)
+	dock_end_z = start_z + length
+	boat_mooring = Vector3(4.6, SEA_LEVEL - 0.1, shore_z + 4.5)
+	var deck_top := 0.69
+	var dock := AssetLib.make("env/dock_long", length, "length")
+	if dock == null:
+		push_error("Dock model missing")
+		return
+	dock.name = "Dock"
+	var box := AssetLib.local_aabb(dock.get_child(0) as Node3D)
+	var width_scale := clampf(4.8 / (box.size.x * 0.82), 0.3, 1.0)
+	dock.scale.x = width_scale
+	dock.position = Vector3(0, deck_top - box.size.y * 0.52, start_z + length * 0.5)
+	match location_name:
+		"Frozen Arctic": AssetLib.recolor(dock, Color("#bfe6f2"), 0.55)
+		"Deep Sea": AssetLib.recolor(dock, Color("#46607a"), 0.5)
+		"Ancient Ruins": AssetLib.recolor(dock, Color("#b3a581"), 0.55)
+		"Tropical Paradise": AssetLib.recolor(dock, Color("#d9a56a"), 0.25)
+	world_root.add_child(dock)
+	var deck_width := box.size.x * width_scale * 0.82
+	_add_box_collider(world_root, "DockCollision", Vector3(0, deck_top - 0.15, start_z + length * 0.5), Vector3(deck_width, 0.3, length * 0.96))
+	# Invisible access ramp from the beach up to the deck.
+	var ramp_position := Vector3(0, 0.3925, 5.5)
+	var ramp_body := StaticBody3D.new()
+	ramp_body.name = "DockRamp"
+	ramp_body.position = ramp_position
+	ramp_body.rotation.x = deg_to_rad(-5.0)
+	var ramp_shape := CollisionShape3D.new()
+	var ramp_box := BoxShape3D.new()
+	ramp_box.size = Vector3(deck_width, 0.25, 4.0)
+	ramp_shape.shape = ramp_box
+	ramp_body.add_child(ramp_shape)
+	world_root.add_child(ramp_body)
 
 func _create_visible_fish(pos: Vector3, index: int) -> void:
 	var local_fish: Array = FishDatabase.FISH.filter(func(entry): return entry["location"] == current_location)
 	if local_fish.is_empty():
 		local_fish = FishDatabase.FISH
 	var data: Dictionary = local_fish[index % local_fish.size()].duplicate(true)
-	var fish := FishModel.create(data, 0.55)
+	var fish := FishModel.create(data, 1.0)
 	fish.name = "VisibleFish"
 	fish.position = pos
 	fish.rotation.y = float(index) * 0.8
@@ -563,106 +799,93 @@ func _build_player() -> void:
 	player.name = "Player"
 	player.position = Vector3(0, 1.5, -4)
 	world_root.add_child(player)
-
-	var body := MeshInstance3D.new()
-	var body_mesh := CapsuleMesh.new()
-	body_mesh.radius = 0.62
-	body_mesh.height = 2.1
-	body.mesh = body_mesh
-	body.material_override = _material(Color("#58b7dd"))
-	body.position.y = -0.02
-	character_body_mesh = body
-	player.add_child(body)
-	var head := MeshInstance3D.new()
-	var head_mesh := SphereMesh.new()
-	head_mesh.radius = 0.52
-	head_mesh.height = 1.04
-	head.mesh = head_mesh
-	head.position = Vector3(0, 1.45, 0)
-	head.material_override = _material(Color("#efc3a5"))
-	player.add_child(head)
-	for side in [-1.0, 1.0]:
-		var eye := MeshInstance3D.new()
-		var eye_mesh := SphereMesh.new()
-		eye_mesh.radius = 0.075
-		eye_mesh.height = 0.15
-		eye.mesh = eye_mesh
-		eye.position = Vector3(side * 0.2, 1.5, 0.44)
-		eye.material_override = _material(Color("#243542"))
-		player.add_child(eye)
-		var arm_pivot := Node3D.new()
-		arm_pivot.position = Vector3(side * 0.72, 0.38, 0)
-		var arm := MeshInstance3D.new()
-		var arm_mesh := CapsuleMesh.new()
-		arm_mesh.radius = 0.22
-		arm_mesh.height = 1.15
-		arm.mesh = arm_mesh
-		arm.position.y = -0.38
-		arm.material_override = _material(Color("#efc3a5"))
-		arm_pivot.add_child(arm)
-		player.add_child(arm_pivot)
-		if side < 0:
-			left_arm = arm_pivot
-		else:
-			right_arm = arm_pivot
-		var leg_pivot := Node3D.new()
-		leg_pivot.position = Vector3(side * 0.3, -0.72, 0)
-		var leg := MeshInstance3D.new()
-		var leg_mesh := CapsuleMesh.new()
-		leg_mesh.radius = 0.26
-		leg_mesh.height = 1.1
-		leg.mesh = leg_mesh
-		leg.position.y = -0.3
-		leg.material_override = _material(Color("#315878"))
-		leg_pivot.add_child(leg)
-		var shoe := MeshInstance3D.new()
-		var shoe_mesh := SphereMesh.new()
-		shoe_mesh.radius = 0.28
-		shoe_mesh.height = 0.42
-		shoe.mesh = shoe_mesh
-		shoe.scale = Vector3(1.0,0.5,1.4)
-		shoe.position = Vector3(0,-0.75,0.1)
-		shoe.material_override = _material(Color("#f0cf86"))
-		leg_pivot.add_child(shoe)
-		player.add_child(leg_pivot)
-		if side < 0:
-			left_leg = leg_pivot
-		else:
-			right_leg = leg_pivot
-	var hat := MeshInstance3D.new()
-	var hat_mesh := CylinderMesh.new()
-	hat_mesh.top_radius = 0.55
-	hat_mesh.bottom_radius = 0.65
-	hat_mesh.height = 0.25
-	hat.mesh = hat_mesh
-	hat.position = Vector3(0, 2.0, 0)
-	hat.material_override = _material(Color("#ffd36e"))
-	player.add_child(hat)
-	var rod_model := MeshInstance3D.new()
-	var rod_mesh := CylinderMesh.new()
-	rod_mesh.top_radius = 0.025
-	rod_mesh.bottom_radius = 0.055
-	rod_mesh.height = 2.8
-	rod_model.mesh = rod_mesh
-	var rod_position := rod_model
-	rod_position.position = Vector3(0.9, 0.8, 0)
-	rod_position.rotation_degrees = Vector3(0, 0, -24)
-	rod_position.name = "EquippedRod"
-	rod_position.material_override = _material(Color("#b9895a"))
-	fishing_rod_model = rod_position
-	player.add_child(rod_position)
+	player_visual = AssetLib.make("characters/casual_male", 2.0, "height")
+	if player_visual != null:
+		player_visual.name = "PlayerModel"
+		player_visual.position.y = -1.0
+		player.add_child(player_visual)
+		player_anim = AssetLib.find_animation_player(player_visual)
+		if player_anim != null:
+			for clip in ["Idle", "Walk", "Run", "Run_Carry", "Walk_Carry"]:
+				if player_anim.has_animation(clip):
+					player_anim.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
+		var skeleton := player_visual.find_child("Skeleton3D", true, false) as Skeleton3D
+		if skeleton != null and skeleton.find_bone("Fist.R") >= 0:
+			var attachment := BoneAttachment3D.new()
+			attachment.name = "RodAttachment"
+			attachment.bone_name = "Fist.R"
+			skeleton.add_child(attachment)
+			rod_mount = Node3D.new()
+			rod_mount.name = "EquippedRod"
+			attachment.add_child(rod_mount)
+			fishing_rod_model = rod_mount
+	else:
+		push_error("Player model missing; using capsule fallback")
+		var fallback := MeshInstance3D.new()
+		fallback.mesh = CapsuleMesh.new()
+		player.add_child(fallback)
+	if fishing_rod_model == null:
+		fishing_rod_model = Node3D.new()
+		fishing_rod_model.name = "EquippedRod"
+		player.add_child(fishing_rod_model)
+		rod_mount = fishing_rod_model
 	var collision := CollisionShape3D.new()
 	var shape := CapsuleShape3D.new()
-	shape.radius = 0.62
-	shape.height = 2.4
+	shape.radius = 0.5
+	shape.height = 2.0
 	collision.shape = shape
-	collision.position = Vector3(0, 0.2, 0)
+	collision.position = Vector3(0, 0.0, 0)
 	player.add_child(collision)
+	_update_rod_model()
+	_play_player_anim("Idle")
+
+## Rod held forward and up; raised higher while a fish is hooked, lowered while running.
+func _pose_rod(delta: float) -> void:
+	if rod_mount == null:
+		return
+	var target := 135.0
+	match fishing_state:
+		"waiting": target = 128.0
+		"bite": target = 118.0 + sin(water_time * 30.0) * 6.0
+		"reeling": target = 150.0 + sin(water_time * 18.0) * line_tension * 10.0
+		_:
+			if Vector2(player.velocity.x, player.velocity.z).length() > 6.0:
+				target = 100.0
+	rod_mount.rotation_degrees.x = lerpf(rod_mount.rotation_degrees.x, target, clampf(delta * 8.0, 0.0, 1.0))
+
+## Play a looping clip, or a one-shot clip that blocks locomotion animation for `lock` seconds.
+func _play_player_anim(clip: String, speed: float = 1.0, lock: float = 0.0) -> void:
+	if player_anim == null or not player_anim.has_animation(clip):
+		return
+	if clip == player_anim_name and lock <= 0.0:
+		player_anim.speed_scale = speed
+		return
+	player_anim_name = clip
+	player_anim.speed_scale = speed
+	player_anim.play(clip, 0.15)
+	if lock > 0.0:
+		player_anim_lock = lock
+
+func _update_player_animation(delta: float) -> void:
+	player_anim_lock = maxf(0.0, player_anim_lock - delta)
+	_pose_rod(delta)
+	if player_anim_lock > 0.0 or player_anim == null:
+		return
+	var speed := Vector2(player.velocity.x, player.velocity.z).length()
+	if is_boating or fishing_state in ["waiting", "bite", "reeling"]:
+		_play_player_anim("Idle")
+	elif speed > 6.0:
+		_play_player_anim("Run", clampf(speed / 8.5, 0.8, 1.3))
+	elif speed > 0.4:
+		_play_player_anim("Walk", clampf(speed / 5.0, 0.7, 1.2))
+	else:
+		_play_player_anim("Idle")
 
 func _build_camera() -> void:
 	camera_pivot = Node3D.new()
 	camera_pivot.name = "CameraPivot"
-	camera_pivot.position = Vector3(0, 1.2, 0)
+	camera_pivot.top_level = true  # yaw must not inherit the player's turning
+	camera_pivot.position = player.global_position + Vector3(0, 1.2, 0)
 	player.add_child(camera_pivot)
 	camera = Camera3D.new()
 	camera.position = Vector3(0, 5.5, 10.5)
@@ -705,37 +928,24 @@ func _build_ui() -> void:
 	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hud.add_child(status_label)
 
-	var action_row := VBoxContainer.new()
-	action_row.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	action_row.position = Vector2(-170, -350)
-	action_row.size = Vector2(150, 340)
-	action_row.add_theme_constant_override("separation", 10)
-	hud.add_child(action_row)
-	cast_button = _round_button("CAST", Color("#ffd36e"), Vector2(150, 58))
-	cast_button.pressed.connect(_on_cast_pressed)
-	action_row.add_child(cast_button)
-	reel_button = _round_button("REEL", Color("#77d6a5"), Vector2(150, 58))
-	reel_button.visible = false
-	reel_button.button_down.connect(func(): reel_pressed = true)
-	reel_button.button_up.connect(func(): reel_pressed = false)
-	action_row.add_child(reel_button)
-	interact_button = _round_button("INTERACT", Color("#89c5ed"), Vector2(150, 58))
-	interact_button.visible = false
-	interact_button.pressed.connect(_on_interact)
-	action_row.add_child(interact_button)
-	boat_button = _round_button("BOAT", Color("#9fe4df"), Vector2(150, 58))
-	boat_button.visible = false
-	boat_button.pressed.connect(_toggle_boat)
-	action_row.add_child(boat_button)
-	var jump_button := _round_button("JUMP", Color("#ffffff"), Vector2(150, 58))
-	jump_button.pressed.connect(func(): if player.is_on_floor(): player.velocity.y = 8.5)
-	action_row.add_child(jump_button)
-
-	_build_joystick(hud)
+	controls = MobileControls.new()
+	var controls_layer := CanvasLayer.new()
+	controls_layer.name = "TouchControlsLayer"
+	controls_layer.layer = 3
+	add_child(controls_layer)
+	controls_layer.add_child(controls)
+	controls.apply_settings(settings)
+	cast_button = controls.proxy("cast")
+	reel_button = controls.proxy("reel")
+	interact_button = controls.proxy("interact")
+	boat_button = controls.proxy("boat")
+	controls.button_pressed.connect(_on_control_pressed)
+	controls.button_released.connect(_on_control_released)
+	controls.register_blocker(top)
 
 	var menu_row := HBoxContainer.new()
 	menu_row.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	menu_row.position = Vector2(-390, 18)
+	menu_row.position = Vector2(-430, 18)
 	menu_row.add_theme_constant_override("separation", 8)
 	hud.add_child(menu_row)
 	for item in [["Inventory","inventory"],["Bestiary","bestiary"],["Quests","quests"],["Map","map"],["Pause","pause"]]:
@@ -743,6 +953,7 @@ func _build_ui() -> void:
 		button.add_theme_font_size_override("font_size", 14)
 		button.pressed.connect(func(): _open_menu(item[1]))
 		menu_row.add_child(button)
+	controls.register_blocker(menu_row)
 
 	bite_label = _label("", 26, Color("#fff06a"))
 	bite_label.set_anchors_preset(Control.PRESET_CENTER)
@@ -978,135 +1189,115 @@ func _reset_progress() -> void:
 	menu_open = false
 	_start_game()
 
-func _build_joystick(hud: Control) -> void:
-	joystick_base = Control.new()
-	joystick_base.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	joystick_base.position = Vector2(38, -210)
-	joystick_base.size = Vector2(160, 160)
-	joystick_base.gui_input.connect(_on_joystick_input)
-	hud.add_child(joystick_base)
-	var base_draw := Panel.new()
-	base_draw.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	base_draw.add_theme_stylebox_override("panel", _circle_style(Color("#1b4c6299")))
-	base_draw.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	joystick_base.add_child(base_draw)
-	joystick_knob = Control.new()
-	joystick_knob.position = Vector2(55, 55)
-	joystick_knob.size = Vector2(50, 50)
-	joystick_knob.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var knob_draw := Panel.new()
-	knob_draw.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	knob_draw.add_theme_stylebox_override("panel", _circle_style(Color("#d6f3ffdd")))
-	knob_draw.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	joystick_knob.add_child(knob_draw)
-	joystick_base.add_child(joystick_knob)
 
-func _on_joystick_input(event: InputEvent) -> void:
-	if event is InputEventScreenTouch or event is InputEventMouseButton:
-		if event.pressed:
-			joystick_dragging = true
-		else:
-			joystick_dragging = false
-			joystick_vector = Vector2.ZERO
-			joystick_knob.position = Vector2(55, 55)
-	if joystick_dragging and (event is InputEventScreenDrag or event is InputEventMouseMotion):
-		var screen_position: Vector2 = event.position if event is InputEventScreenDrag else joystick_base.get_global_mouse_position()
-		var local := joystick_base.get_global_transform_with_canvas().affine_inverse() * screen_position
-		var center := Vector2(80, 80)
-		var vector := (local - center).limit_length(55)
-		joystick_vector = vector / 55.0
-		joystick_knob.position = center - Vector2(25,25) + vector
+
+
+
+func _on_control_pressed(button_name: String) -> void:
+	if not game_started or menu_open:
+		return
+	match button_name:
+		"cast": _on_cast_pressed()
+		"reel": reel_pressed = true
+		"interact": _on_interact()
+		"boat": _toggle_boat()
+		"jump": jump_requested = true
+
+func _on_control_released(button_name: String) -> void:
+	if button_name == "reel":
+		reel_pressed = false
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not game_started or menu_open:
+	if not game_started or not (event is InputEventKey) or not event.pressed or event.echo:
 		return
-	if event is InputEventScreenDrag and not joystick_dragging:
-		if event.position.x > get_viewport().get_visible_rect().size.x * 0.35:
-			camera_drag = true
-			camera_yaw -= event.relative.x * settings["camera_sensitivity"] * 0.004
-			camera_pitch = clamp(camera_pitch - event.relative.y * settings["camera_sensitivity"] * 0.004 * (20.0 if settings["invert_camera"] else -20.0), -55.0, 20.0)
-	if event is InputEventScreenTouch and not event.pressed:
-		camera_drag = false
-	if event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
-		camera_yaw -= event.relative.x * settings["camera_sensitivity"] * 0.004
-		camera_pitch = clamp(camera_pitch - event.relative.y * settings["camera_sensitivity"] * 0.004, -55.0, 20.0)
+	if menu_open:
+		if event.physical_keycode == KEY_ESCAPE:
+			menu_panel.visible = false
+			menu_open = false
+		return
+	match event.physical_keycode:
+		KEY_F: _on_cast_pressed()
+		KEY_E: _on_interact()
+		KEY_B: _toggle_boat()
+		KEY_I: _open_menu("inventory")
+		KEY_J: _open_menu("bestiary")
+		KEY_Q: _open_menu("quests")
+		KEY_M: _open_menu("map")
+		KEY_ESCAPE: _open_menu("pause")
+		KEY_SPACE: jump_requested = true
 
 func _physics_process(delta: float) -> void:
-	if not game_started or menu_open:
+	var active := game_started and not menu_open
+	if controls:
+		controls.set_enabled(active)
+	if not active:
+		reel_pressed = false
 		return
-	var input_vector := joystick_vector
-	if joystick_vector.length() < 0.12:
+	var input_vector: Vector2 = controls.move_vector if controls else Vector2.ZERO
+	if input_vector.length() < 0.05:
 		input_vector = Vector2(
 			Input.get_action_strength("move_right") - Input.get_action_strength("move_left"),
 			Input.get_action_strength("move_backward") - Input.get_action_strength("move_forward")
 		)
 	input_vector = input_vector.limit_length(1.0)
-	var direction := Vector3(input_vector.x, 0, input_vector.y)
-	direction = direction.rotated(Vector3.UP, camera_yaw)
-	var speed := (11.5 if is_boating else (7.0 if Input.is_action_pressed("sprint") or input_vector.length() > 0.85 else 4.5)) * float(settings["control_sensitivity"])
-	player.velocity.x = move_toward(player.velocity.x, direction.x * speed, 20.0 * delta)
-	player.velocity.z = move_toward(player.velocity.z, direction.z * speed, 20.0 * delta)
+	var sprinting: bool = Input.is_action_pressed("sprint") or (controls != null and controls.is_button_held("sprint"))
+	if Input.is_key_pressed(KEY_R):
+		reel_pressed = true
+	elif controls != null and not controls.is_button_held("reel"):
+		reel_pressed = false
 	if is_boating:
-		player.velocity.y = 0.0
-	elif not player.is_on_floor():
-		player.velocity.y -= 20.0 * delta
-	else:
-		if Input.is_action_just_pressed("jump"):
-			player.velocity.y = 8.5
+		_update_boating(delta, input_vector)
+		jump_requested = false
+		_update_interaction_hint()
+		_update_player_animation(delta)
+		return
+	var direction := Vector3(input_vector.x, 0, input_vector.y).rotated(Vector3.UP, camera_yaw)
+	var speed := (RUN_SPEED if sprinting else WALK_SPEED) * float(settings["control_sensitivity"]) / 0.8
+	if fishing_state in ["waiting", "bite", "reeling"]:
+		speed *= 0.5
+	player.velocity.x = move_toward(player.velocity.x, direction.x * speed, 30.0 * delta)
+	player.velocity.z = move_toward(player.velocity.z, direction.z * speed, 30.0 * delta)
+	if not player.is_on_floor():
+		player.velocity.y -= 24.0 * delta
+	elif jump_requested or Input.is_action_just_pressed("jump"):
+		player.velocity.y = 8.5
+	jump_requested = false
 	if direction.length() > 0.1:
 		var target_yaw := atan2(direction.x, direction.z)
 		player.rotation.y = lerp_angle(player.rotation.y, target_yaw, 12.0 * delta)
 	player.move_and_slide()
-	if is_boating:
-		player.position.x = clamp(player.position.x, -95.0, 95.0)
-		player.position.z = clamp(player.position.z, -95.0, 95.0)
-	else:
-		var island_position := Vector2(player.position.x,player.position.z)
-		var safe_radius := minf(current_land_radius - 0.7,26.0)
-		if island_position.length() > safe_radius:
-			island_position = island_position.normalized() * safe_radius
-			player.position.x = island_position.x
-			player.position.z = island_position.y
-	if is_boating and is_instance_valid(boat):
-		boat.position = Vector3(player.position.x, -2.3, player.position.z)
-	if character_body_mesh:
-		var horizontal_speed := Vector2(player.velocity.x, player.velocity.z).length()
-		if fishing_state == "reeling":
-			right_arm.rotation.x = lerp_angle(right_arm.rotation.x, -1.0, delta * 8.0)
-			left_arm.rotation.x = lerp_angle(left_arm.rotation.x, -0.75, delta * 8.0)
-			fishing_rod_model.rotation.z = lerpf(fishing_rod_model.rotation.z, -0.42 - line_tension * 0.3, delta * 5.0)
-			left_leg.rotation.x = 0.0
-			right_leg.rotation.x = 0.0
-		elif fishing_state in ["waiting","bite"]:
-			right_arm.rotation.x = lerp_angle(right_arm.rotation.x, -0.8, delta * 5.0)
-			left_arm.rotation.x = lerp_angle(left_arm.rotation.x, -0.45, delta * 5.0)
-			fishing_rod_model.rotation.z = lerpf(fishing_rod_model.rotation.z, -0.68, delta * 5.0)
-		elif horizontal_speed > 0.5:
-			var stride := sin(water_time * (10.0 if horizontal_speed > 5.0 else 7.0)) * 0.48
-			left_leg.rotation.x = stride
-			right_leg.rotation.x = -stride
-			left_arm.rotation.x = -stride * 0.55
-			right_arm.rotation.x = stride * 0.55
-			character_body_mesh.position.y = -0.02 + absf(sin(water_time * 7.0)) * 0.06
-		else:
-			left_leg.rotation.x = lerp_angle(left_leg.rotation.x, 0.0, delta * 8.0)
-			right_leg.rotation.x = lerp_angle(right_leg.rotation.x, 0.0, delta * 8.0)
-			left_arm.rotation.x = lerp_angle(left_arm.rotation.x, 0.0, delta * 8.0)
-			right_arm.rotation.x = lerp_angle(right_arm.rotation.x, 0.0, delta * 8.0)
-			character_body_mesh.position.y = -0.02 + sin(water_time * 2.0) * 0.025
-			fishing_rod_model.rotation.z = lerpf(fishing_rod_model.rotation.z, deg_to_rad(-24.0), delta * 8.0)
+	var island_position := Vector2(player.position.x, player.position.z)
+	var safe_radius := minf(current_land_radius - 0.7, 26.0)
+	if island_position.length() > safe_radius and player.position.z < 4.0:
+		island_position = island_position.normalized() * safe_radius
+		player.position.x = island_position.x
+		player.position.z = island_position.y
+	if player.position.y < SEA_LEVEL - 4.0:
+		player.position = Vector3(0, 1.5, -4)
+		player.velocity = Vector3.ZERO
+	_update_player_animation(delta)
 	_update_interaction_hint()
 
 func _process(delta: float) -> void:
 	water_time += delta
 	_update_world_cycle(delta)
-	if ocean_mesh:
-		ocean_mesh.position.y = -2.7 + sin(water_time * 0.7) * 0.07
+	if controls and game_started and not menu_open:
+		var look := controls.consume_look_delta()
+		var sensitivity := float(settings["camera_sensitivity"])
+		camera_yaw -= look.x * sensitivity * 0.0045
+		var vertical := look.y * sensitivity * 0.0045 * (-1.0 if settings["invert_camera"] else 1.0)
+		camera_pitch = clampf(camera_pitch + rad_to_deg(vertical), -55.0, 20.0)
 	if camera_pivot:
+		if is_instance_valid(player):
+			var follow := player.global_position + Vector3(0, 1.2, 0)
+			camera_pivot.global_position = follow if not game_started else camera_pivot.global_position.lerp(follow, clampf(delta * 14.0, 0.0, 1.0))
 		camera_pivot.rotation.y = camera_yaw
 		camera_pivot.rotation.x = deg_to_rad(camera_pitch)
+		var zoom_target := (1.55 if is_boating else 1.0) * camera_zoom_scale
+		camera_zoom = lerpf(camera_zoom, zoom_target, delta * 2.0)
+		camera.position = Vector3(0, 5.5, 10.5) * camera_zoom
 		if game_started and is_instance_valid(player):
-			camera.look_at(player.position + Vector3(0, 1.2, 0), Vector3.UP)
+			camera.look_at(player.global_position + Vector3(0, 1.0, 0), Vector3.UP)
 	if fishing_state == "bite":
 		bite_label.visible = sin(water_time * 12.0) > -0.25
 	elif fishing_state == "reeling" and not menu_open:
@@ -1117,18 +1308,12 @@ func _update_world_cycle(delta: float) -> void:
 	day_cycle_time += delta
 	weather_timer += delta
 	event_timer -= delta
-	var daylight := maxf(0.0,0.5 + 0.5 * sin(TAU * day_cycle_time / 120.0 + PI * 0.5))
-	if sun_light:
-		sun_light.rotation_degrees.x = lerpf(-35.0,-145.0,1.0-daylight)
-		sun_light.light_energy = 0.08 + 1.27 * daylight
-	if world_environment_resource:
-		world_environment_resource.ambient_light_energy = 0.22 + 0.52 * daylight
-	if location_sky_material:
-		location_sky_material.sky_top_color = Color("#0c1d38").lerp(day_sky_color,daylight)
-		location_sky_material.sky_horizon_color = Color("#34485b").lerp(day_horizon_color,daylight)
+	if lighting:
+		lighting.set_phase(START_PHASE + day_cycle_time / DAY_LENGTH_SECONDS)
+		lighting.advance(delta)
 	if weather_timer >= 55.0:
 		weather_timer = 0.0
-		var weather_options := ["Clear", "Rain", "Fog"]
+		var weather_options := ["Clear", "Clear", "Rain", "Fog", "Storm"]
 		current_weather = weather_options[rng.randi_range(0, weather_options.size() - 1)]
 		_apply_weather()
 	if event_timer <= 0.0:
@@ -1142,22 +1327,20 @@ func _update_world_cycle(delta: float) -> void:
 		if event_active_time <= 0.0:
 			active_event = ""
 	if weather_label:
-		var phase := "Night" if fposmod(day_cycle_time, 120.0) > 60.0 else "Day"
+		var phase := lighting.phase_name() if lighting else "Day"
 		weather_label.text = "%s • %s%s" % [current_weather, phase, " • " + active_event if active_event != "" else ""]
 	if rain_particles:
 		rain_particles.position = player.position + Vector3(0, 10, 0)
 
 func _apply_weather() -> void:
-	if world_environment_resource:
-		world_environment_resource.fog_enabled = current_weather == "Fog"
-		world_environment_resource.fog_light_color = Color("#d4e4e6")
-		world_environment_resource.fog_density = 0.012 if current_weather == "Fog" else 0.0
-	if ocean_material:
-		ocean_material.roughness = 0.42 if current_weather == "Rain" else 0.18
+	if lighting:
+		lighting.set_weather(current_weather)
+	if ocean_shader_material:
+		ocean_shader_material.set_shader_parameter("wave_height", {"Rain": 0.2, "Fog": 0.1, "Storm": 0.42}.get(current_weather, 0.14))
 	if is_instance_valid(rain_particles):
 		rain_particles.queue_free()
 		rain_particles = null
-	if current_weather == "Rain":
+	if current_weather == "Rain" or current_weather == "Storm":
 		rain_particles = CPUParticles3D.new()
 		rain_particles.name = "Rain"
 		rain_particles.position = player.position + Vector3(0, 10, 0)
@@ -1177,32 +1360,46 @@ func _apply_weather() -> void:
 func _update_visible_fish(delta: float) -> void:
 	for child in world_root.get_children():
 		if child is Node3D and child.name == "VisibleFish":
-			child.rotation.y += delta * 0.35
-			child.position.y = -2.1 + sin(water_time * 1.5 + child.position.x) * 0.12
-			var tail := child.get_child(1) if child.get_child_count() > 1 else null
-			if tail is Node3D:
-				tail.rotation.y = sin(water_time * 4.0 + child.position.x) * 0.35
+			# Swim in a slow circle around the island, facing the direction of travel.
+			var radial := Vector2(child.position.x, child.position.z)
+			var angle := radial.angle() + delta * 0.06
+			var distance := radial.length()
+			child.position = Vector3(cos(angle) * distance, SEA_LEVEL - 0.9 + sin(water_time * 1.5 + angle * 5.0) * 0.1, sin(angle) * distance)
+			child.rotation.y = -angle + PI
+			child.rotation.z = sin(water_time * 5.0 + angle * 3.0) * 0.08
+			if child.get_child_count() > 0:
+				# Models are static meshes, so animate a tail-wag by yawing the body.
+				(child.get_child(0) as Node3D).rotation.y = sin(water_time * 7.0 + angle * 4.0) * 0.22
 
 func _update_interaction_hint() -> void:
 	shop_nearby = ""
+	var pp := player.global_position
+	var boat_distance := 999.0
+	if is_instance_valid(boat):
+		boat_distance = Vector2(pp.x - boat.position.x, pp.z - boat.position.z).length()
 	if is_boating:
 		shop_nearby = "boat"
-	elif player.position.distance_to(Vector3(0, 0, 21)) < 7.0:
+	elif boat_distance < 9.0:
 		shop_nearby = "boat"
-	elif player.position.distance_to(Vector3(-9, 0, -3)) < 5.5 and current_location == "Starter Island":
-		shop_nearby = "fishing"
-	elif player.position.distance_to(Vector3(9, 0, -3)) < 5.5 and current_location == "Starter Island":
-		shop_nearby = "equipment"
-	elif player.position.distance_to(Vector3(4.5, 0, -10)) < 4.5 and current_location == "Starter Island":
-		shop_nearby = "quest"
-	elif player.position.distance_to(Vector3(-9, 0, -2.1)) < 4.5 and current_location == "Starter Island":
-		shop_nearby = "bait"
+	elif current_location == "Starter Island":
+		var flat := Vector3(pp.x, 0, pp.z)
+		if flat.distance_to(Vector3(-9, 0, -3)) < 6.5:
+			shop_nearby = "fishing"
+		elif flat.distance_to(Vector3(9, 0, -3)) < 6.5:
+			shop_nearby = "equipment"
+		elif flat.distance_to(Vector3(4.5, 0, -10)) < 4.5:
+			shop_nearby = "quest"
+		elif flat.distance_to(Vector3(-9, 0, -2.1)) < 4.0:
+			shop_nearby = "bait"
 	interact_button.visible = (shop_nearby != "" and shop_nearby != "boat") or fishing_state == "bite"
 	boat_button.visible = shop_nearby == "boat"
-	if boat_button:
-		boat_button.text = "EXIT BOAT" if is_boating else "BOAT"
+	boat_button.text = "LEAVE" if is_boating else "BOAT"
+	reel_button.visible = fishing_state == "reeling"
 
 func _on_interact() -> void:
+	if fishing_state == "bite":
+		_on_cast_pressed()
+		return
 	match shop_nearby:
 		"fishing": _open_menu("fishshop")
 		"equipment": _open_menu("equipment")
@@ -1211,43 +1408,72 @@ func _on_interact() -> void:
 		"boat": _toggle_boat()
 		_: pass
 
+func _spawn_boat() -> void:
+	if is_instance_valid(boat):
+		boat.queue_free()
+	boat = Node3D.new()
+	boat.name = "FishingBoat"
+	boat.position = boat_mooring
+	boat_heading = 0.0
+	boat.rotation.y = boat_heading
+	var visual := AssetLib.make(BOAT_MODEL, 5.0, "length")
+	if visual != null:
+		visual.name = "BoatModel"
+		visual.rotation.y = BOAT_MODEL_YAW
+		boat.add_child(visual)
+	world_root.add_child(boat)
+	boat_speed = 0.0
+
+func _boat_forward() -> Vector3:
+	return Vector3(sin(boat_heading), 0, cos(boat_heading))
+
 func _toggle_boat() -> void:
+	if not is_instance_valid(boat):
+		return
 	if is_boating:
-		if Vector2(player.position.x, player.position.z).length() > 31.0:
-			_show_notification("Return near the island before leaving the boat.", 2.5)
+		if Vector2(boat.position.x - boat_mooring.x, boat.position.z - boat_mooring.z).length() > 16.0:
+			_show_notification("Steer back to the dock to leave the boat.", 2.5)
 			return
 		is_boating = false
-		player.global_position = Vector3(0,1.55,19.5)
-		boat.position = Vector3(0,-2.3,21.0)
+		boat_speed = 0.0
+		boat.position = boat_mooring
+		boat_heading = 0.0
+		boat.rotation.y = boat_heading
+		player.global_position = Vector3(0.0, 2.0, dock_end_z - 3.5)
+		player.velocity = Vector3.ZERO
 		_show_notification("Back on the pier.", 2.0)
 		return
-	if player.position.distance_to(Vector3(0,0,21)) > 8.0:
-		_show_notification("The boat is moored at the end of the pier.",2.2)
+	if Vector2(player.global_position.x - boat.position.x, player.global_position.z - boat.position.z).length() > 9.0:
+		_show_notification("The boat is moored beside the pier.", 2.2)
 		return
-	if not is_instance_valid(boat):
-		boat = Node3D.new()
-		boat.name = "FishingBoat"
-		boat.position = Vector3(player.position.x,-2.3,player.position.z)
-		var hull := PrismMesh.new()
-		hull.size = Vector3(3.2,0.8,5.2)
-		var hull_mesh := MeshInstance3D.new()
-		hull_mesh.mesh = hull
-		hull_mesh.material_override = _material(Color("#8d5137"))
-		boat.add_child(hull_mesh)
-		var seat := _add_box(boat,"BoatSeat",Vector3(0,0.45,0.7),Vector3(1.4,0.18,0.5),Color("#d3a365"))
-		seat.position = Vector3(0,0.45,0.7)
-		var boat_collision := StaticBody3D.new()
-		var collision := CollisionShape3D.new()
-		var shape := BoxShape3D.new()
-		shape.size = Vector3(2.8,0.7,4.7)
-		collision.shape = shape
-		boat_collision.add_child(collision)
-		boat.add_child(boat_collision)
-		world_root.add_child(boat)
 	is_boating = true
-	player.global_position = boat.global_position + Vector3(0,1.45,0)
+	boat_speed = 0.0
 	player.velocity = Vector3.ZERO
-	_show_notification("Boat boarded. Explore the open water!",2.7)
+	player.global_position = boat.position + Vector3(0, 1.4, 0)
+	_show_notification("Boat boarded. Joystick up drives, left and right steer.", 3.0)
+
+func _update_boating(delta: float, input_vector: Vector2) -> void:
+	var throttle := -input_vector.y
+	var target := throttle * BOAT_MAX_SPEED
+	if throttle < 0.0:
+		target *= 0.4
+	boat_speed = move_toward(boat_speed, target, (5.0 if absf(target) > absf(boat_speed) else 7.0) * delta)
+	var steering_factor := clampf(absf(boat_speed) / 3.0, 0.15, 1.0)
+	boat_heading -= input_vector.x * 1.5 * steering_factor * delta * (1.0 if boat_speed >= -0.1 else -1.0)
+	var next := boat.position + _boat_forward() * boat_speed * delta
+	var on_land := _ground_y(next.x, next.z) > SEA_LEVEL - 0.6 and Vector2(next.x, next.z).length() < terrain_radius * 1.15
+	var pier_zone := absf(next.x) < 3.0 and next.z > 4.0 and next.z < dock_end_z + 1.0
+	if on_land or pier_zone:
+		boat_speed = 0.0
+	else:
+		boat.position.x = clampf(next.x, -95.0, 95.0)
+		boat.position.z = clampf(next.z, -95.0, 95.0)
+	boat.position.y = SEA_LEVEL - 0.1 + sin(water_time * 1.6) * 0.05
+	boat.rotation.y = boat_heading
+	boat.rotation.z = sin(water_time * 1.3) * 0.02 - input_vector.x * 0.06 * clampf(boat_speed / BOAT_MAX_SPEED, 0.0, 1.0)
+	player.global_position = boat.position + Vector3(0, 1.4, 0)
+	player.velocity = Vector3.ZERO
+	player.rotation.y = boat_heading
 
 func _on_cast_pressed() -> void:
 	if menu_open:
@@ -1268,7 +1494,8 @@ func _on_cast_pressed() -> void:
 			if int(state["baits"][cast_bait]) <= 0:
 				selected_bait = ""
 		_set_status("Line is in the water...")
-		fishing_rod_model.rotation.z = deg_to_rad(-70.0)
+		cast_token += 1
+		_play_player_anim("Shoot_OneHanded", 1.0, 0.9)
 		_play_sfx(380.0,0.2)
 		_spawn_bobber()
 		_wait_for_bite()
@@ -1287,15 +1514,16 @@ func _spawn_bobber() -> void:
 	var cast_distance: float = float(RODS[state["equipped_rod"]]["cast"])
 	var cast_direction := Vector3(sin(player.rotation.y),0,cos(player.rotation.y))
 	var target := player.position + cast_direction * cast_distance * 0.55
-	bobber.position = Vector3(target.x, -2.48, target.z)
+	bobber.position = Vector3(target.x, SEA_LEVEL - 0.05, target.z)
 	world_root.add_child(bobber)
 
 func _wait_for_bite() -> void:
 	var bait_luck: float = float(BAITS.get(cast_bait,{"luck":0.0})["luck"])
 	var weather_factor := 0.75 if current_weather == "Rain" else 1.0
 	var event_factor := 0.75 if active_event == "Calm Waters" else 1.0
+	var token := cast_token
 	await get_tree().create_timer(rng.randf_range(2.0, 5.0) * (1.0 - RODS[state["equipped_rod"]]["luck"] - bait_luck) * weather_factor * event_factor).timeout
-	if fishing_state != "waiting":
+	if fishing_state != "waiting" or token != cast_token:
 		return
 	fishing_state = "bite"
 	_play_sfx(720.0,0.24)
@@ -1305,7 +1533,7 @@ func _wait_for_bite() -> void:
 	bite_label.visible = true
 	_set_status("A fish is biting!")
 	await get_tree().create_timer(3.0).timeout
-	if fishing_state == "bite":
+	if fishing_state == "bite" and token == cast_token:
 		fishing_state = "idle"
 		cast_button.disabled = false
 		cast_button.text = "CAST"
@@ -1343,7 +1571,7 @@ func _roll_local_fish() -> Dictionary:
 			template["mutation"] = FishDatabase.roll_mutation(rng)
 			template["value"] = FishDatabase.calculate_value(template)
 			fish = template
-	var is_night := fposmod(day_cycle_time,120.0) > 60.0
+	var is_night := lighting != null and lighting.is_night()
 	if current_location == "Crystal Lake" and is_night and rng.randf() < 0.12:
 		fish = FishDatabase.FISH.filter(func(entry): return entry["id"] == "moonfin")[0].duplicate(true)
 		fish["weight"] = snapped(rng.randf_range(float(fish["min_weight"]),float(fish["max_weight"])),0.01)
@@ -1381,7 +1609,7 @@ func _process_reeling(delta: float) -> void:
 	reel_progress_bar.value = reel_progress
 	tension_progress_bar.value = line_tension
 	if bobber:
-		bobber.position.y = -2.48 - sin(water_time * 8.0) * 0.12
+		bobber.position.y = SEA_LEVEL - 0.05 - sin(water_time * 8.0) * 0.12
 	if line_tension >= 1.0:
 		_reeling_result(false, "The line snapped!")
 	elif reel_progress >= 1.0:
@@ -1401,6 +1629,7 @@ func _reeling_result(success: bool, reason: String) -> void:
 	_remove_bobber()
 	if success:
 		_play_sfx(880.0,0.4)
+		_play_player_anim("Victory", 1.0, 1.6)
 		_catch_fish(current_fish)
 	else:
 		_play_sfx(180.0,0.25)
@@ -1410,6 +1639,7 @@ func _reeling_result(success: bool, reason: String) -> void:
 func _catch_fish(fish: Dictionary) -> void:
 	var entry := fish.duplicate(true)
 	entry["locked"] = false
+	entry["species"] = fish["id"]
 	entry["id"] = fish["id"] + "_" + str(Time.get_unix_time_from_system()) + "_" + str(rng.randi())
 	if state["inventory"].size() < state["inventory_capacity"]:
 		state["inventory"].append(entry)
@@ -1637,12 +1867,23 @@ func _buy_or_equip_rod(rod_name: String) -> void:
 	SaveManager.save_state(state)
 	_open_menu("equipment")
 
+func _quality_index() -> int:
+	return maxi(0, ["Low", "Medium", "High"].find(str(settings.get("quality", "Medium"))))
+
 func _update_rod_model() -> void:
+	if rod_mount == null:
+		return
+	for child in rod_mount.get_children():
+		child.queue_free()
 	var rod_name: String = state["equipped_rod"]
-	var rod: Dictionary = RODS[rod_name]
-	var equipped := player.find_child("EquippedRod", true, false)
-	if equipped:
-		equipped.material_override = _material(rod["color"])
+	var tier := clampi(RODS.keys().find(rod_name), 0, RODS.size() - 1)
+	var model_level := clampi(int(floor(float(tier) * 5.0 / float(RODS.size()))) + 1, 1, 5)
+	var rod_visual := AssetLib.make("props/fishing_rod_lvl%d" % model_level, 3.2, "height")
+	if rod_visual != null:
+		rod_visual.name = "RodModel"
+		rod_visual.position = Vector3(0, 0, 0)
+		rod_mount.add_child(rod_visual)
+		AssetLib.recolor(rod_visual, RODS[rod_name]["color"], 0.35)
 
 func _fill_bait() -> void:
 	for bait_name in BAITS:
@@ -1820,6 +2061,27 @@ func _fill_settings() -> void:
 		_apply_settings()
 	)
 	menu_list.add_child(_setting_row("Graphics Quality",quality_option))
+	var joystick_size := HSlider.new()
+	joystick_size.min_value = 0.6
+	joystick_size.max_value = 1.6
+	joystick_size.step = 0.05
+	joystick_size.value = settings["joystick_size"]
+	joystick_size.value_changed.connect(func(value): settings["joystick_size"] = value; _apply_settings())
+	menu_list.add_child(_setting_row("Joystick Size", joystick_size))
+	var button_size := HSlider.new()
+	button_size.min_value = 0.7
+	button_size.max_value = 1.5
+	button_size.step = 0.05
+	button_size.value = settings["button_size"]
+	button_size.value_changed.connect(func(value): settings["button_size"] = value; _apply_settings())
+	menu_list.add_child(_setting_row("Button Size", button_size))
+	var opacity := HSlider.new()
+	opacity.min_value = 0.2
+	opacity.max_value = 1.0
+	opacity.step = 0.05
+	opacity.value = settings["control_opacity"]
+	opacity.value_changed.connect(func(value): settings["control_opacity"] = value; _apply_settings())
+	menu_list.add_child(_setting_row("Control Opacity", opacity))
 	var invert := CheckBox.new()
 	invert.text = "Invert vertical camera"
 	invert.button_pressed = settings["invert_camera"]
@@ -1855,6 +2117,11 @@ func _update_hud() -> void:
 func _apply_settings() -> void:
 	var quality: String = str(settings["quality"])
 	get_viewport().msaa_3d = Viewport.MSAA_2X if quality == "High" else Viewport.MSAA_DISABLED
+	if lighting:
+		lighting.set_quality(_quality_index())
+	if controls:
+		controls.apply_settings(settings)
+	SaveManager.save_settings(settings)
 	if audio_player:
 		audio_player.volume_db = linear_to_db(maxf(0.001,float(settings["sfx_volume"]) * 0.18))
 	if music_player:
