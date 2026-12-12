@@ -1,0 +1,37 @@
+[remap]
+
+importer="texture"
+type="CompressedTexture2D"
+uid="uid://b6wpufdgs0k8w"
+path="res://.godot/imported/palm_tree_2_Atlas_Pirate.png-c89dfb23d76ac5789cd5d2d43150b4d2.ctex"
+metadata={
+"vram_texture": false
+}
+generator_parameters={
+"md5": "6909f6e41f0fd750bd94a8d88aeefb63"
+}
+
+[deps]
+
+source_file="res://assets/models/env/palm_tree_2_Atlas_Pirate.png"
+dest_files=["res://.godot/imported/palm_tree_2_Atlas_Pirate.png-c89dfb23d76ac5789cd5d2d43150b4d2.ctex"]
+
+[params]
+
+compress/mode=0
+compress/high_quality=false
+compress/lossy_quality=0.7
+compress/hdr_compression=1
+compress/normal_map=0
+compress/channel_pack=0
+mipmaps/generate=true
+mipmaps/limit=-1
+roughness/mode=0
+roughness/src_normal=""
+process/fix_alpha_border=true
+process/premult_alpha=false
+process/normal_map_invert_y=false
+process/hdr_as_srgb=false
+process/hdr_clamp_exposure=false
+process/size_limit=0
+detect_3d/compress_to=1
