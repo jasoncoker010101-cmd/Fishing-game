@@ -33,6 +33,8 @@ docker run --rm -v "$PWD:/project" -w /project barichello/godot-ci:4.3 godot --h
 ```sh
 godot --headless --path . --script res://tests/test_game_data.gd   # database, rarity odds, fish models, save/backup/hydration, terrain
 godot --headless --path . --script res://tests/test_controls.gd    # simulated multi-touch joystick, look, buttons, blockers, release
+godot --headless --path . --script res://tests/test_progression.gd # achievements, daily streaks, upgrade effects, inventory sort/filter
+godot --headless --path . --script res://tests/test_stress.gd      # every menu, menu spam, interrupted fishing, all worlds walked, boat, save round trip, 26 species x 10 mutations
 godot --headless --path . --script res://tests/test_game_flow.gd   # real main scene: move, camera, cast, bite, hook, reel, catch, lighting, boat
 ```
 All three run in CI before the APK export. In headless mode Godot's dummy renderer prints "Parameter m is null" messages for meshes; these are harmless there. MultiMesh scenery is skipped when headless.

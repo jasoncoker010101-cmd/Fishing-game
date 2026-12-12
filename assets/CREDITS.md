@@ -28,3 +28,8 @@ Files were obtained from the community CC0 mirror
   holding and reeling use `Idle` with a procedural rod pose.
 - Coral and crystal formations are generated primitives, not imported models.
 - Audio is synthesised in code. No audio files are bundled.
+
+## Audio
+Files in `assets/audio` were synthesised for this project with a small Python script (sine tones and filtered
+noise). They are original to this project, not recorded sound effects, and are released under CC0 1.0.
+The background music and ambient loop are still generated in code at runtime.

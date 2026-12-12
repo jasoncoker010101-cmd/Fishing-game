@@ -123,6 +123,14 @@ jobs:
         run: |
           godot --headless --path . --script res://tests/test_controls.gd
 
+      - name: Run progression rules tests
+        run: |
+          godot --headless --path . --script res://tests/test_progression.gd
+
+      - name: Run stress and glitch tests
+        run: |
+          godot --headless --path . --script res://tests/test_stress.gd
+
       - name: Run headless gameplay flow test
         run: |
           godot --headless --path . --script res://tests/test_game_flow.gd
